@@ -50,6 +50,7 @@ Aplicação SaaS moderna para gestão profissional de carreira UGC (marcas, camp
    - `supabase/migrations/00004_agenda_and_tasks.sql`
    - `supabase/migrations/00005_creative_assets_and_indexes.sql`
    - `supabase/migrations/00006_subscriptions_and_plans.sql`
+   - `supabase/migrations/00007_mercadopago_provider.sql`
 3. Em **Project Settings → API**, copie a **Project URL** e a chave pública **`anon` / `publishable`** (nunca utilize a chave `service_role` no frontend).
 4. Na raiz deste repositório, copie `.env.example` para `.env` e preencha:
 
@@ -103,11 +104,14 @@ npm run build
 
 As Edge Functions ficam em `supabase/functions/create-checkout-session/index.ts` e `supabase/functions/payment-webhook/index.ts`. Configure as chaves privadas no Supabase (`supabase secrets set ...`), **nunca** no `.env` do frontend:
 
-- Para **Stripe** (`PAYMENT_PROVIDER=stripe`):
-  - `STRIPE_SECRET_KEY`
-  - `STRIPE_WEBHOOK_SECRET`
-  - `STRIPE_PRICE_CREATOR_MONTHLY`, `STRIPE_PRICE_CREATOR_PRO_MONTHLY` (e `*_ANNUAL` quando ativar ciclo anual)
+- Para **Mercado Pago — Assinaturas no Brasil** (`PAYMENT_PROVIDER=mercadopago`, padrão):
+  - `MERCADOPAGO_ACCESS_TOKEN` (Token de acesso privado do painel de desenvolvedores do Mercado Pago)
+  - `MERCADOPAGO_WEBHOOK_SECRET` (opcional, recomendado para validar assinatura `x-signature` dos webhooks)
 - Para **Asaas — Cartão e Pix recorrente no Brasil** (`PAYMENT_PROVIDER=asaas`):
   - `ASAAS_API_KEY`
   - `ASAAS_WEBHOOK_TOKEN`
   - `ASAAS_BASE_URL` (opcional; padrão `https://api.asaas.com/v3`, ou `https://sandbox.asaas.com/api/v3` em homologação)
+- Para **Stripe** (`PAYMENT_PROVIDER=stripe`):
+  - `STRIPE_SECRET_KEY`
+  - `STRIPE_WEBHOOK_SECRET`
+  - `STRIPE_PRICE_CREATOR_MONTHLY`, `STRIPE_PRICE_CREATOR_PRO_MONTHLY` (e `*_ANNUAL` quando ativar ciclo anual)

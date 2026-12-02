@@ -16,6 +16,24 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const signed = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(message)
+  )
+  return Array.from(new Uint8Array(signed))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 async function verifyStripeSignature(
   rawBody: string,
   sigHeader: string,
@@ -32,28 +50,52 @@ async function verifyStripeSignature(
   const v1 = parts.v1
   if (!timestamp || !v1) return false
 
-  // Tolerância de 5 minutos contra replay
   const ageSeconds = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp))
   if (!Number.isFinite(ageSeconds) || ageSeconds > 300) return false
 
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(webhookSecret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
+  const expectedHex = await hmacSha256Hex(
+    webhookSecret,
+    `${timestamp}.${rawBody}`
   )
-
-  const signed = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(`${timestamp}.${rawBody}`)
-  )
-  const expectedHex = Array.from(new Uint8Array(signed))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-
   return timingSafeEqual(expectedHex, v1)
+}
+
+async function verifyMercadoPagoSignature(
+  req: Request,
+  dataId: string,
+  webhookSecret: string
+): Promise<boolean> {
+  const xSignature = req.headers.get('x-signature')
+  const xRequestId = req.headers.get('x-request-id') || ''
+  if (!xSignature) return false
+
+  const parts = Object.fromEntries(
+    xSignature.split(',').map((item) => {
+      const [k, v] = item.split('=')
+      return [k?.trim(), v?.trim()]
+    })
+  )
+
+  const ts = parts.ts
+  const v1 = parts.v1
+  if (!ts || !v1) return false
+
+  const manifest = `id:${dataId};request-id:${xRequestId};ts:${ts};`
+  const expectedHex = await hmacSha256Hex(webhookSecret, manifest)
+  return timingSafeEqual(expectedHex, v1)
+}
+
+function parseExternalReference(raw?: string | null): {
+  user_id?: string
+  plan_slug?: string
+  billing_cycle?: string
+} {
+  if (!raw) return {}
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return {}
+  }
 }
 
 Deno.serve(async (req) => {
@@ -69,6 +111,8 @@ Deno.serve(async (req) => {
 
   const admin = createClient(supabaseUrl, supabaseServiceKey)
   const rawBody = await req.text()
+  const url = new URL(req.url)
+  const providerParam = url.searchParams.get('provider')?.toLowerCase()
 
   // ====================================================================
   // 1) WEBHOOK STRIPE
@@ -106,7 +150,6 @@ Deno.serve(async (req) => {
         ? obj.id
         : undefined
 
-    // Resolver plano
     const resolvePlanId = async (slug?: string) => {
       if (!slug) return null
       const { data } = await admin
@@ -156,15 +199,14 @@ Deno.serve(async (req) => {
       if (subId) {
         const { data: subRow } = await admin
           .from('user_subscriptions')
-          .select('id, user_id, plan_id, billing_cycle')
+          .select('id, user_id')
           .eq('provider_subscription_id', subId)
           .maybeSingle()
 
         if (subRow) {
           const linePeriod = (
-            (obj.lines as { data?: Array<{ period?: { start?: number; end?: number } }> })
-              ?.data?.[0]?.period
-          )
+            obj.lines as { data?: Array<{ period?: { start?: number; end?: number } }> }
+          )?.data?.[0]?.period
           const periodStart = linePeriod?.start
             ? new Date(linePeriod.start * 1000).toISOString()
             : new Date().toISOString()
@@ -186,7 +228,6 @@ Deno.serve(async (req) => {
               {
                 user_id: subRow.user_id,
                 subscription_id: subRow.id,
-                plan_id: subRow.plan_id,
                 amount,
                 status: 'paid',
                 payment_method: 'card',
@@ -209,7 +250,7 @@ Deno.serve(async (req) => {
       if (subId) {
         const { data: subRow } = await admin
           .from('user_subscriptions')
-          .select('id, user_id, plan_id')
+          .select('id, user_id')
           .eq('provider_subscription_id', subId)
           .maybeSingle()
 
@@ -224,7 +265,6 @@ Deno.serve(async (req) => {
               {
                 user_id: subRow.user_id,
                 subscription_id: subRow.id,
-                plan_id: subRow.plan_id,
                 amount,
                 status: 'failed',
                 payment_method: 'card',
@@ -266,129 +306,347 @@ Deno.serve(async (req) => {
   // 2) WEBHOOK ASAAS (Cartão e Pix recorrente)
   // ====================================================================
   const asaasToken = req.headers.get('asaas-access-token')
-  const expectedAsaasToken = Deno.env.get('ASAAS_WEBHOOK_TOKEN')
-
-  if (expectedAsaasToken) {
-    if (!asaasToken || !timingSafeEqual(asaasToken, expectedAsaasToken)) {
+  if (asaasToken || providerParam === 'asaas') {
+    const expectedAsaasToken = Deno.env.get('ASAAS_WEBHOOK_TOKEN')
+    if (!expectedAsaasToken || !asaasToken || !timingSafeEqual(asaasToken, expectedAsaasToken)) {
       return jsonResponse({ error: 'Token Asaas inválido.' }, 401)
     }
-  } else {
-    return jsonResponse({ error: 'ASAAS_WEBHOOK_TOKEN não configurado.' }, 500)
+
+    const payload = JSON.parse(rawBody) as {
+      event: string
+      payment?: {
+        id?: string
+        subscription?: string
+        value?: number
+        billingType?: string
+        externalReference?: string
+        confirmedDate?: string
+        invoiceUrl?: string
+      }
+      subscription?: {
+        id?: string
+        externalReference?: string
+      }
+    }
+
+    const evt = payload.event
+    const payment = payload.payment
+    const ref = parseExternalReference(
+      payment?.externalReference || payload.subscription?.externalReference
+    )
+
+    if ((evt === 'PAYMENT_CONFIRMED' || evt === 'PAYMENT_RECEIVED') && ref.user_id && ref.plan_slug) {
+      const { data: planRow } = await admin
+        .from('subscription_plans')
+        .select('id')
+        .eq('slug', ref.plan_slug)
+        .maybeSingle()
+
+      if (planRow) {
+        const billingCycle = ref.billing_cycle === 'annual' ? 'annual' : 'monthly'
+        const now = new Date()
+        const periodEnd = new Date(now)
+        if (billingCycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
+        else periodEnd.setMonth(periodEnd.getMonth() + 1)
+
+        const { data: subRow } = await admin
+          .from('user_subscriptions')
+          .upsert(
+            {
+              user_id: ref.user_id,
+              plan_id: planRow.id,
+              status: 'active',
+              billing_cycle: billingCycle,
+              started_at: now.toISOString(),
+              current_period_start: now.toISOString(),
+              current_period_end: periodEnd.toISOString(),
+              canceled_at: null,
+              cancel_at_period_end: false,
+              scheduled_plan_id: null,
+              payment_provider: 'asaas',
+              provider_subscription_id: payment?.subscription ?? null,
+            },
+            { onConflict: 'user_id' }
+          )
+          .select('id')
+          .single()
+
+        if (payment?.id && subRow) {
+          const method = payment.billingType === 'PIX' ? 'pix' : 'card'
+          await admin.from('subscription_payments').upsert(
+            {
+              user_id: ref.user_id,
+              subscription_id: subRow.id,
+              amount: Number(payment.value ?? 0),
+              status: 'paid',
+              payment_method: method,
+              payment_provider: 'asaas',
+              provider_payment_id: payment.id,
+              invoice_url: payment.invoiceUrl ?? null,
+              paid_at: payment.confirmedDate
+                ? new Date(payment.confirmedDate).toISOString()
+                : now.toISOString(),
+            },
+            { onConflict: 'provider_payment_id' }
+          )
+        }
+      }
+    }
+
+    if (evt === 'PAYMENT_OVERDUE' && payment?.subscription) {
+      await admin
+        .from('user_subscriptions')
+        .update({ status: 'past_due' })
+        .eq('provider_subscription_id', payment.subscription)
+    }
+
+    if ((evt === 'SUBSCRIPTION_DELETED' || evt === 'SUBSCRIPTION_INACTIVATED') && payload.subscription?.id) {
+      const { data: freePlan } = await admin
+        .from('subscription_plans')
+        .select('id')
+        .eq('slug', 'free')
+        .single()
+
+      if (freePlan) {
+        await admin
+          .from('user_subscriptions')
+          .update({
+            plan_id: freePlan.id,
+            status: 'canceled',
+            canceled_at: new Date().toISOString(),
+            cancel_at_period_end: false,
+          })
+          .eq('provider_subscription_id', payload.subscription.id)
+      }
+    }
+
+    return jsonResponse({ received: true, provider: 'asaas' })
   }
 
-  const payload = JSON.parse(rawBody) as {
-    event: string
-    payment?: {
-      id?: string
-      subscription?: string
-      value?: number
-      billingType?: string
-      externalReference?: string
-      confirmedDate?: string
-    }
-    subscription?: {
-      id?: string
-      externalReference?: string
+  // ====================================================================
+  // 3) WEBHOOK MERCADO PAGO (Assinaturas /preapproval e pagamentos)
+  // ====================================================================
+  const mpAccessToken =
+    Deno.env.get('MERCADOPAGO_ACCESS_TOKEN') || Deno.env.get('MP_ACCESS_TOKEN')
+  if (!mpAccessToken) {
+    return jsonResponse({ error: 'MERCADOPAGO_ACCESS_TOKEN não configurado.' }, 500)
+  }
+
+  const body = JSON.parse(rawBody || '{}') as {
+    type?: string
+    topic?: string
+    action?: string
+    data?: { id?: string | number }
+    id?: string | number
+  }
+
+  const resourceId =
+    (body.data?.id !== undefined ? String(body.data.id) : undefined) ||
+    url.searchParams.get('data.id') ||
+    url.searchParams.get('id') ||
+    (body.id !== undefined ? String(body.id) : undefined)
+
+  const topic = body.type || body.topic || url.searchParams.get('topic') || ''
+
+  if (!resourceId) {
+    return jsonResponse({ received: true, ignored: 'missing_resource_id' })
+  }
+
+  const mpWebhookSecret = Deno.env.get('MERCADOPAGO_WEBHOOK_SECRET')
+  if (mpWebhookSecret) {
+    const valid = await verifyMercadoPagoSignature(req, resourceId, mpWebhookSecret)
+    if (!valid) {
+      return jsonResponse({ error: 'Assinatura x-signature do Mercado Pago inválida.' }, 401)
     }
   }
 
-  const evt = payload.event
-  const payment = payload.payment
-
-  let ref: { user_id?: string; plan_slug?: string; billing_cycle?: string } = {}
-  const rawRef = payment?.externalReference || payload.subscription?.externalReference
-  if (rawRef) {
-    try {
-      ref = JSON.parse(rawRef)
-    } catch {
-      ref = {}
+  // Evento de status da assinatura (/preapproval)
+  if (topic === 'subscription_preapproval' || topic === 'preapproval') {
+    const mpRes = await fetch(`https://api.mercadopago.com/preapproval/${resourceId}`, {
+      headers: { Authorization: `Bearer ${mpAccessToken}` },
+    })
+    if (!mpRes.ok) {
+      return jsonResponse({ error: 'Falha ao consultar assinatura no Mercado Pago.' }, 502)
     }
-  }
 
-  if ((evt === 'PAYMENT_CONFIRMED' || evt === 'PAYMENT_RECEIVED') && ref.user_id && ref.plan_slug) {
+    const preapproval = (await mpRes.json()) as {
+      id: string
+      status: string
+      external_reference?: string
+      payer_id?: number
+      auto_recurring?: {
+        frequency?: number
+        transaction_amount?: number
+      }
+    }
+
+    const ref = parseExternalReference(preapproval.external_reference)
+    if (!ref.user_id || !ref.plan_slug) {
+      return jsonResponse({ received: true, ignored: 'missing_external_reference' })
+    }
+
     const { data: planRow } = await admin
       .from('subscription_plans')
       .select('id')
       .eq('slug', ref.plan_slug)
       .maybeSingle()
 
-    if (planRow) {
-      const billingCycle = ref.billing_cycle === 'annual' ? 'annual' : 'monthly'
-      const now = new Date()
-      const periodEnd = new Date(now)
-      if (billingCycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
-      else periodEnd.setMonth(periodEnd.getMonth() + 1)
-
-      const { data: subRow } = await admin
-        .from('user_subscriptions')
-        .upsert(
-          {
-            user_id: ref.user_id,
-            plan_id: planRow.id,
-            status: 'active',
-            billing_cycle: billingCycle,
-            started_at: now.toISOString(),
-            current_period_start: now.toISOString(),
-            current_period_end: periodEnd.toISOString(),
-            canceled_at: null,
-            cancel_at_period_end: false,
-            scheduled_plan_id: null,
-            payment_provider: 'asaas',
-            provider_subscription_id: payment?.subscription ?? null,
-          },
-          { onConflict: 'user_id' }
-        )
-        .select('id')
-        .single()
-
-      if (payment?.id && subRow) {
-        const method = payment.billingType === 'PIX' ? 'pix' : 'card'
-        await admin.from('subscription_payments').upsert(
-          {
-            user_id: ref.user_id,
-            subscription_id: subRow.id,
-            plan_id: planRow.id,
-            amount: Number(payment.value ?? 0),
-            status: 'paid',
-            payment_method: method,
-            payment_provider: 'asaas',
-            provider_payment_id: payment.id,
-            paid_at: payment.confirmedDate
-              ? new Date(payment.confirmedDate).toISOString()
-              : now.toISOString(),
-          },
-          { onConflict: 'provider_payment_id' }
-        )
-      }
+    if (!planRow) {
+      return jsonResponse({ received: true, ignored: 'unknown_plan' })
     }
-  }
 
-  if (evt === 'PAYMENT_OVERDUE' && payment?.subscription) {
-    await admin
-      .from('user_subscriptions')
-      .update({ status: 'past_due' })
-      .eq('provider_subscription_id', payment.subscription)
-  }
+    const billingCycle = ref.billing_cycle === 'annual' ? 'annual' : 'monthly'
+    const now = new Date()
+    const periodEnd = new Date(now)
+    if (billingCycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
+    else periodEnd.setMonth(periodEnd.getMonth() + 1)
 
-  if ((evt === 'SUBSCRIPTION_DELETED' || evt === 'SUBSCRIPTION_INACTIVATED') && payload.subscription?.id) {
-    const { data: freePlan } = await admin
-      .from('subscription_plans')
-      .select('id')
-      .eq('slug', 'free')
-      .single()
-
-    if (freePlan) {
+    if (preapproval.status === 'authorized') {
+      await admin.from('user_subscriptions').upsert(
+        {
+          user_id: ref.user_id,
+          plan_id: planRow.id,
+          status: 'active',
+          billing_cycle: billingCycle,
+          started_at: now.toISOString(),
+          current_period_start: now.toISOString(),
+          current_period_end: periodEnd.toISOString(),
+          canceled_at: null,
+          cancel_at_period_end: false,
+          scheduled_plan_id: null,
+          payment_provider: 'mercadopago',
+          provider_customer_id: preapproval.payer_id ? String(preapproval.payer_id) : null,
+          provider_subscription_id: preapproval.id,
+        },
+        { onConflict: 'user_id' }
+      )
+    } else if (preapproval.status === 'paused') {
       await admin
         .from('user_subscriptions')
-        .update({
-          plan_id: freePlan.id,
-          status: 'canceled',
-          canceled_at: new Date().toISOString(),
-          cancel_at_period_end: false,
-        })
-        .eq('provider_subscription_id', payload.subscription.id)
+        .update({ status: 'past_due' })
+        .eq('provider_subscription_id', preapproval.id)
+    } else if (preapproval.status === 'cancelled') {
+      const { data: freePlan } = await admin
+        .from('subscription_plans')
+        .select('id')
+        .eq('slug', 'free')
+        .single()
+
+      if (freePlan) {
+        await admin
+          .from('user_subscriptions')
+          .update({
+            plan_id: freePlan.id,
+            status: 'canceled',
+            canceled_at: now.toISOString(),
+            cancel_at_period_end: false,
+            scheduled_plan_id: null,
+          })
+          .eq('provider_subscription_id', preapproval.id)
+      }
     }
+
+    return jsonResponse({ received: true, provider: 'mercadopago', topic })
   }
 
-  return jsonResponse({ received: true, provider: 'asaas' })
+  // Evento de cobrança recorrente autorizada ou pagamento individual
+  if (topic === 'subscription_authorized_payment' || topic === 'payment') {
+    const endpoint =
+      topic === 'subscription_authorized_payment'
+        ? `https://api.mercadopago.com/authorized_payments/${resourceId}`
+        : `https://api.mercadopago.com/v1/payments/${resourceId}`
+
+    const payRes = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${mpAccessToken}` },
+    })
+    if (!payRes.ok) {
+      return jsonResponse({ error: 'Falha ao consultar pagamento no Mercado Pago.' }, 502)
+    }
+
+    const payData = (await payRes.json()) as {
+      id?: string | number
+      preapproval_id?: string
+      status?: string
+      transaction_amount?: number
+      payment_method_id?: string
+      date_approved?: string
+      external_reference?: string
+      payment?: { id?: string | number; status?: string }
+    }
+
+    const effectiveStatus = payData.payment?.status || payData.status || 'pending'
+    const paymentProviderId = String(payData.payment?.id ?? payData.id ?? resourceId)
+    const preapprovalId = payData.preapproval_id
+    const ref = parseExternalReference(payData.external_reference)
+
+    let subRow: { id: string; user_id: string; billing_cycle: string } | null = null
+    if (preapprovalId) {
+      const { data } = await admin
+        .from('user_subscriptions')
+        .select('id, user_id, billing_cycle')
+        .eq('provider_subscription_id', preapprovalId)
+        .maybeSingle()
+      subRow = data
+    } else if (ref.user_id) {
+      const { data } = await admin
+        .from('user_subscriptions')
+        .select('id, user_id, billing_cycle')
+        .eq('user_id', ref.user_id)
+        .maybeSingle()
+      subRow = data
+    }
+
+    if (subRow) {
+      const mappedStatus =
+        effectiveStatus === 'approved' || effectiveStatus === 'processed'
+          ? 'paid'
+          : effectiveStatus === 'refunded' || effectiveStatus === 'charged_back'
+            ? 'refunded'
+            : effectiveStatus === 'rejected' || effectiveStatus === 'cancelled'
+              ? 'failed'
+              : 'pending'
+
+      await admin.from('subscription_payments').upsert(
+        {
+          user_id: subRow.user_id,
+          subscription_id: subRow.id,
+          amount: Number(payData.transaction_amount ?? 0),
+          status: mappedStatus,
+          payment_method: payData.payment_method_id === 'pix' ? 'pix' : 'card',
+          payment_provider: 'mercadopago',
+          provider_payment_id: paymentProviderId,
+          paid_at:
+            mappedStatus === 'paid'
+              ? payData.date_approved || new Date().toISOString()
+              : null,
+        },
+        { onConflict: 'provider_payment_id' }
+      )
+
+      if (mappedStatus === 'paid') {
+        const now = new Date()
+        const periodEnd = new Date(now)
+        if (subRow.billing_cycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
+        else periodEnd.setMonth(periodEnd.getMonth() + 1)
+
+        await admin
+          .from('user_subscriptions')
+          .update({
+            status: 'active',
+            current_period_start: now.toISOString(),
+            current_period_end: periodEnd.toISOString(),
+          })
+          .eq('id', subRow.id)
+      } else if (mappedStatus === 'failed') {
+        await admin
+          .from('user_subscriptions')
+          .update({ status: 'past_due' })
+          .eq('id', subRow.id)
+      }
+    }
+
+    return jsonResponse({ received: true, provider: 'mercadopago', topic })
+  }
+
+  return jsonResponse({ received: true, provider: 'mercadopago', ignored: topic })
 })

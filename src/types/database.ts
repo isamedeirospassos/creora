@@ -610,7 +610,7 @@ export type SubscriptionStatus =
 
 export type BillingCycle = 'monthly' | 'annual'
 
-export type PaymentProvider = 'stripe' | 'asaas'
+export type PaymentProvider = 'mercadopago' | 'asaas' | 'stripe'
 
 export interface PlanLimits {
   max_brands: number | null

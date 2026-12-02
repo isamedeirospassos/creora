@@ -87,66 +87,81 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Plano não encontrado ou inativo.' }, 404)
     }
 
-    const provider = (Deno.env.get('PAYMENT_PROVIDER') ?? 'stripe').toLowerCase()
+    const provider = (Deno.env.get('PAYMENT_PROVIDER') ?? 'mercadopago').toLowerCase()
+    const origin = req.headers.get('origin') || 'http://localhost:5173'
+    const successUrl =
+      typeof body.successUrl === 'string' && body.successUrl.startsWith('http')
+        ? body.successUrl
+        : `${origin}/meu-plano?checkout=sucesso`
+    const cancelUrl =
+      typeof body.cancelUrl === 'string' && body.cancelUrl.startsWith('http')
+        ? body.cancelUrl
+        : `${origin}/meu-plano?checkout=cancelado`
 
     // ------------------------------------------------------------------
-    // 1) STRIPE CHECKOUT (Cartão de crédito recorrente + métodos locais)
+    // 1) MERCADO PAGO (Assinatura recorrente sem mensalidade fixa)
     // ------------------------------------------------------------------
-    if (provider === 'stripe') {
-      const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')
-      const priceId = getStripePriceId(planSlug, billingCycle)
+    if (provider === 'mercadopago') {
+      const mpAccessToken =
+        Deno.env.get('MERCADOPAGO_ACCESS_TOKEN') || Deno.env.get('MP_ACCESS_TOKEN')
 
-      if (!stripeSecretKey || !priceId) {
+      if (!mpAccessToken) {
         return jsonResponse({
           configured: false,
           message:
-            'Credenciais privadas do Stripe (STRIPE_SECRET_KEY e STRIPE_PRICE_*) ainda não estão configuradas no Supabase.',
+            'Credencial privada do Mercado Pago (MERCADOPAGO_ACCESS_TOKEN) ainda não configurada nos Secrets do Supabase.',
         })
       }
 
-      const origin = req.headers.get('origin') || 'http://localhost:5173'
-      const successUrl =
-        typeof body.successUrl === 'string' && body.successUrl.startsWith('http')
-          ? body.successUrl
-          : `${origin}/meu-plano?checkout=sucesso`
-      const cancelUrl =
-        typeof body.cancelUrl === 'string' && body.cancelUrl.startsWith('http')
-          ? body.cancelUrl
-          : `${origin}/meu-plano?checkout=cancelado`
-
-      const form = new URLSearchParams()
-      form.set('mode', 'subscription')
-      form.set('success_url', successUrl)
-      form.set('cancel_url', cancelUrl)
-      form.set('line_items[0][price]', priceId)
-      form.set('line_items[0][quantity]', '1')
-      form.set('client_reference_id', user.id)
-      if (user.email) {
-        form.set('customer_email', user.email)
+      if (!user.email) {
+        return jsonResponse(
+          { error: 'E-mail da conta é necessário para iniciar assinatura no Mercado Pago.' },
+          400
+        )
       }
-      form.set('metadata[user_id]', user.id)
-      form.set('metadata[plan_slug]', planSlug)
-      form.set('metadata[billing_cycle]', billingCycle)
-      form.set('subscription_data[metadata][user_id]', user.id)
-      form.set('subscription_data[metadata][plan_slug]', planSlug)
-      form.set('subscription_data[metadata][billing_cycle]', billingCycle)
 
-      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${stripeSecretKey}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: form.toString(),
+      const amount =
+        billingCycle === 'annual' && plan.annual_price
+          ? Number(plan.annual_price)
+          : Number(plan.monthly_price)
+
+      const externalReference = JSON.stringify({
+        user_id: user.id,
+        plan_slug: planSlug,
+        billing_cycle: billingCycle,
       })
 
-      const stripeData = await stripeRes.json()
-      if (!stripeRes.ok || !stripeData?.url) {
+      const mpRes = await fetch('https://api.mercadopago.com/preapproval', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mpAccessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          reason: `CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`,
+          external_reference: externalReference,
+          payer_email: user.email,
+          auto_recurring: {
+            frequency: billingCycle === 'annual' ? 12 : 1,
+            frequency_type: 'months',
+            transaction_amount: amount,
+            currency_id: 'BRL',
+          },
+          back_url: successUrl,
+          notification_url: `${supabaseUrl}/functions/v1/payment-webhook?provider=mercadopago`,
+        }),
+      })
+
+      const mpData = await mpRes.json()
+      const checkoutUrl: string | undefined =
+        mpData?.init_point || mpData?.sandbox_init_point
+
+      if (!mpRes.ok || !checkoutUrl) {
         return jsonResponse(
           {
             error:
-              stripeData?.error?.message ||
-              'Erro ao criar sessão de checkout no Stripe.',
+              mpData?.message ||
+              'Erro ao criar assinatura recorrente no Mercado Pago.',
           },
           502
         )
@@ -154,8 +169,8 @@ Deno.serve(async (req) => {
 
       return jsonResponse({
         configured: true,
-        provider: 'stripe',
-        checkoutUrl: stripeData.url,
+        provider: 'mercadopago',
+        checkoutUrl,
       })
     }
 
@@ -182,7 +197,6 @@ Deno.serve(async (req) => {
         )
       }
 
-      // 1. Buscar ou criar cliente no Asaas (sem armazenar dados de cartão na CREORA)
       const searchRes = await fetch(
         `${asaasBaseUrl}/customers?email=${encodeURIComponent(user.email)}`,
         { headers: { access_token: asaasApiKey } }
@@ -240,7 +254,7 @@ Deno.serve(async (req) => {
         },
         body: JSON.stringify({
           customer: customerId,
-          billingType: 'UNDEFINED', // Permite Cartão ou Pix no checkout hospedado Asaas
+          billingType: 'UNDEFINED',
           value: amount,
           nextDueDate,
           cycle: billingCycle === 'annual' ? 'YEARLY' : 'MONTHLY',
@@ -261,7 +275,6 @@ Deno.serve(async (req) => {
         )
       }
 
-      // Obter a primeira cobrança gerada para redirecionar ao invoiceUrl seguro do Asaas
       const payListRes = await fetch(
         `${asaasBaseUrl}/subscriptions/${subJson.id}/payments`,
         { headers: { access_token: asaasApiKey } }
@@ -283,9 +296,69 @@ Deno.serve(async (req) => {
       })
     }
 
+    // ------------------------------------------------------------------
+    // 3) STRIPE CHECKOUT (Cartão de crédito recorrente)
+    // ------------------------------------------------------------------
+    if (provider === 'stripe') {
+      const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')
+      const priceId = getStripePriceId(planSlug, billingCycle)
+
+      if (!stripeSecretKey || !priceId) {
+        return jsonResponse({
+          configured: false,
+          message:
+            'Credenciais privadas do Stripe (STRIPE_SECRET_KEY e STRIPE_PRICE_*) ainda não estão configuradas no Supabase.',
+        })
+      }
+
+      const form = new URLSearchParams()
+      form.set('mode', 'subscription')
+      form.set('success_url', successUrl)
+      form.set('cancel_url', cancelUrl)
+      form.set('line_items[0][price]', priceId)
+      form.set('line_items[0][quantity]', '1')
+      form.set('client_reference_id', user.id)
+      if (user.email) {
+        form.set('customer_email', user.email)
+      }
+      form.set('metadata[user_id]', user.id)
+      form.set('metadata[plan_slug]', planSlug)
+      form.set('metadata[billing_cycle]', billingCycle)
+      form.set('subscription_data[metadata][user_id]', user.id)
+      form.set('subscription_data[metadata][plan_slug]', planSlug)
+      form.set('subscription_data[metadata][billing_cycle]', billingCycle)
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      })
+
+      const stripeData = await stripeRes.json()
+      if (!stripeRes.ok || !stripeData?.url) {
+        return jsonResponse(
+          {
+            error:
+              stripeData?.error?.message ||
+              'Erro ao criar sessão de checkout no Stripe.',
+          },
+          502
+        )
+      }
+
+      return jsonResponse({
+        configured: true,
+        provider: 'stripe',
+        checkoutUrl: stripeData.url,
+      })
+    }
+
     return jsonResponse({
       configured: false,
-      message: `Provedor "${provider}" não suportado. Configure PAYMENT_PROVIDER como "stripe" ou "asaas".`,
+      message: `Provedor "${provider}" não suportado. Configure PAYMENT_PROVIDER como "mercadopago", "asaas" ou "stripe".`,
     })
   } catch (err) {
     return jsonResponse(

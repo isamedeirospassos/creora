@@ -621,7 +621,7 @@ export function MyPlanPage() {
           <p className="leading-relaxed">{gatewayNotice}</p>
           <div className="rounded-xl border border-creora-border bg-creora-bg/70 p-3.5 space-y-1.5 text-xs">
             <p className="font-semibold">
-              Para ativar pagamentos reais em produção (Stripe ou Asaas):
+              Para ativar pagamentos reais em produção (Mercado Pago, Asaas ou Stripe):
             </p>
             <p className="text-creora-muted">
               1. Faça o deploy das Edge Functions{' '}

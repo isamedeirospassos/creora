@@ -196,7 +196,7 @@ export async function startGatewayCheckout(params: {
       return {
         requiresGatewaySetup: true,
         message:
-          'Gateway de pagamento preparado na arquitetura, aguardando implantação da Edge Function e chaves privadas (Stripe ou Asaas) no Supabase.',
+          'Gateway de pagamento preparado na arquitetura, aguardando implantação da Edge Function e credenciais privadas (Mercado Pago, Asaas ou Stripe) no Supabase.',
       }
     }
     throw new Error(`Erro ao iniciar checkout: ${msg}`)
