@@ -187,11 +187,23 @@ export async function startGatewayCheckout(params: {
   )
 
   if (error) {
-    const msg = error.message || ''
+    let detailedMsg = error.message || ''
+    const ctx = (error as { context?: Response }).context
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const errJson = (await ctx.clone().json()) as { error?: string; message?: string }
+        if (errJson?.error || errJson?.message) {
+          detailedMsg = errJson.error || errJson.message || detailedMsg
+        }
+      } catch {
+        // mantém mensagem padrão caso o corpo não seja JSON
+      }
+    }
+
     if (
-      msg.includes('Failed to send a request to the Edge Function') ||
-      msg.includes('404') ||
-      msg.includes('503')
+      detailedMsg.includes('Failed to send a request to the Edge Function') ||
+      detailedMsg.includes('404') ||
+      detailedMsg.includes('503')
     ) {
       return {
         requiresGatewaySetup: true,
@@ -199,7 +211,7 @@ export async function startGatewayCheckout(params: {
           'Gateway de pagamento preparado na arquitetura, aguardando implantação da Edge Function e credenciais privadas (Mercado Pago, Asaas ou Stripe) no Supabase.',
       }
     }
-    throw new Error(`Erro ao iniciar checkout: ${msg}`)
+    throw new Error(`Erro ao iniciar checkout: ${detailedMsg}`)
   }
 
   const payload = data as {

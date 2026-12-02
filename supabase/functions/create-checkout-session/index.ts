@@ -131,6 +131,14 @@ Deno.serve(async (req) => {
         billing_cycle: billingCycle,
       })
 
+      const reason = `CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`
+      const autoRecurring = {
+        frequency: billingCycle === 'annual' ? 12 : 1,
+        frequency_type: 'months',
+        transaction_amount: amount,
+        currency_id: 'BRL',
+      }
+
       const mpRes = await fetch('https://api.mercadopago.com/preapproval', {
         method: 'POST',
         headers: {
@@ -138,33 +146,58 @@ Deno.serve(async (req) => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          reason: `CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`,
+          reason,
           external_reference: externalReference,
           payer_email: user.email,
-          auto_recurring: {
-            frequency: billingCycle === 'annual' ? 12 : 1,
-            frequency_type: 'months',
-            transaction_amount: amount,
-            currency_id: 'BRL',
-          },
+          auto_recurring: autoRecurring,
           back_url: successUrl,
           notification_url: `${supabaseUrl}/functions/v1/payment-webhook?provider=mercadopago`,
         }),
       })
 
-      const mpData = await mpRes.json()
-      const checkoutUrl: string | undefined =
+      let mpData = await mpRes.json()
+      let checkoutUrl: string | undefined =
         mpData?.init_point || mpData?.sandbox_init_point
 
+      // Se /preapproval rejeitar por conta de payer_email (ex.: mesma conta ou sandbox vs real),
+      // cria checkout via /preapproval_plan para a cliente escolher/entrar com a conta compradora no checkout.
       if (!mpRes.ok || !checkoutUrl) {
-        return jsonResponse(
+        const planCheckoutRes = await fetch(
+          'https://api.mercadopago.com/preapproval_plan',
           {
-            error:
-              mpData?.message ||
-              'Erro ao criar assinatura recorrente no Mercado Pago.',
-          },
-          502
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${mpAccessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              reason,
+              external_reference: externalReference,
+              auto_recurring: autoRecurring,
+              back_url: successUrl,
+            }),
+          }
         )
+
+        const planCheckoutData = await planCheckoutRes.json()
+        const planInitPoint: string | undefined =
+          planCheckoutData?.init_point || planCheckoutData?.sandbox_init_point
+
+        if (planCheckoutRes.ok && planInitPoint) {
+          mpData = planCheckoutData
+          checkoutUrl = planInitPoint
+        } else {
+          const mpErr =
+            planCheckoutData?.message ||
+            mpData?.message ||
+            'Erro ao criar assinatura recorrente no Mercado Pago.'
+          return jsonResponse(
+            {
+              error: `${mpErr} (status ${planCheckoutRes.status}/${mpRes.status})`,
+            },
+            502
+          )
+        }
       }
 
       return jsonResponse({

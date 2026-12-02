@@ -472,6 +472,7 @@ Deno.serve(async (req) => {
     const preapproval = (await mpRes.json()) as {
       id: string
       status: string
+      preapproval_plan_id?: string
       external_reference?: string
       payer_id?: number
       auto_recurring?: {
@@ -480,7 +481,19 @@ Deno.serve(async (req) => {
       }
     }
 
-    const ref = parseExternalReference(preapproval.external_reference)
+    let ref = parseExternalReference(preapproval.external_reference)
+    if ((!ref.user_id || !ref.plan_slug) && preapproval.preapproval_plan_id) {
+      const planInfoRes = await fetch(
+        `https://api.mercadopago.com/preapproval_plan/${preapproval.preapproval_plan_id}`,
+        { headers: { Authorization: `Bearer ${mpAccessToken}` } }
+      )
+      if (planInfoRes.ok) {
+        const planInfo = (await planInfoRes.json()) as {
+          external_reference?: string
+        }
+        ref = parseExternalReference(planInfo.external_reference)
+      }
+    }
     if (!ref.user_id || !ref.plan_slug) {
       return jsonResponse({ received: true, ignored: 'missing_external_reference' })
     }
