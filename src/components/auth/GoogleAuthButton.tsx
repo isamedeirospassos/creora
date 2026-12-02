@@ -23,7 +23,7 @@ export function GoogleAuthButton({
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null)
 
   const supabaseCallbackUrl = `${supabaseProjectUrl}/auth/v1/callback`
-  const appCallbackUrl = `${window.location.origin}/auth/callback`
+  const appCallbackUrl = `${window.location.origin}${import.meta.env.BASE_URL}auth/callback`
 
   const copyValue = async (key: string, text: string) => {
     await navigator.clipboard.writeText(text)

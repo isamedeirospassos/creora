@@ -33,7 +33,7 @@ export function ForgotPasswordPage() {
   const onSubmit = async (values: ForgotFormValues) => {
     try {
       const supabase = getSupabase()
-      const redirectTo = `${window.location.origin}/redefinir-senha`
+      const redirectTo = `${window.location.origin}${import.meta.env.BASE_URL}redefinir-senha`
       const { error } = await supabase.auth.resetPasswordForEmail(
         values.email.trim(),
         { redirectTo }

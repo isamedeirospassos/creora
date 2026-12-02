@@ -107,7 +107,7 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
         <React.Suspense
           fallback={
             <div className="flex min-h-screen items-center justify-center bg-creora-bg">
