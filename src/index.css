@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  /* Tipografia Oficial CREORA */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Paleta Oficial CREORA */
+  --color-creora-purple: #8063A8;
+  --color-creora-purple-hover: #6D5293;
+  --color-creora-lilac: #B9A4D6;
+  --color-creora-lilac-light: #EDE6F5;
+  --color-creora-bg: #FAF8F5;
+  --color-creora-surface: #FFFFFF;
+  --color-creora-text: #302B35;
+  --color-creora-muted: #918B98;
+  --color-creora-border: #EAE5EE;
+
+  /* Cores de Status Suaves */
+  --color-status-success-bg: #ECF7F1;
+  --color-status-success-text: #276E4E;
+  --color-status-success-border: #CBEAD8;
+
+  --color-status-warning-bg: #FDF6E7;
+  --color-status-warning-text: #946216;
+  --color-status-warning-border: #F5DFB5;
+
+  --color-status-danger-bg: #FCEEEE;
+  --color-status-danger-text: #A63636;
+  --color-status-danger-border: #F4CECE;
+
+  --color-status-info-bg: #EDF3FA;
+  --color-status-info-text: #2C5B8C;
+  --color-status-info-border: #CBE0F5;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-creora-border);
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-creora-bg);
+    color: var(--color-creora-text);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-heading {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #DCD5E4;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B9A4D6;
+}
