@@ -35,6 +35,7 @@ import { Select, Textarea } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { formatCurrency, formatDate, getInitials } from '@/lib/formatters'
 import { toSafeExternalUrl } from '@/lib/utils'
 import {
@@ -62,6 +63,8 @@ export function BrandDetailsPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
+  const { checkLimit, effectivePlanName, effectiveSlug, openUpgradeModal, refreshSubscription } =
+    useSubscription()
 
   const [bundle, setBundle] = React.useState<BrandDetailsBundle | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
@@ -137,6 +140,7 @@ export function BrandDetailsPage() {
     setIsDeleting(true)
     try {
       await deleteBrand(user.id, bundle.brand.id)
+      void refreshSubscription()
       toast.success(`Marca "${bundle.brand.name}" excluída.`)
       navigate('/marcas', { replace: true })
     } catch (err) {
@@ -420,11 +424,24 @@ export function BrandDetailsPage() {
             </div>
             <div className="flex items-center gap-2">
               <Badge variant="default">{campaigns.length}</Badge>
-              <Link to={`/campanhas?nova=1&marca=${brand.id}`}>
-                <Button size="sm" variant="outline">
-                  Nova campanha
-                </Button>
-              </Link>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const campLimit = checkLimit('active_campaigns')
+                  if (!campLimit.allowed) {
+                    openUpgradeModal({
+                      title: `Limite de ${campLimit.limit} campanhas ativas atingido`,
+                      description: `O plano ${effectivePlanName} permite até ${campLimit.limit} campanhas ativas simultâneas. Faça upgrade para criar novas campanhas para esta marca.`,
+                      recommendedSlug: effectiveSlug === 'free' ? 'creator' : 'creator_pro',
+                    })
+                    return
+                  }
+                  navigate(`/campanhas?nova=1&marca=${brand.id}`)
+                }}
+              >
+                Nova campanha
+              </Button>
             </div>
           </CardHeader>
           <CardContent>

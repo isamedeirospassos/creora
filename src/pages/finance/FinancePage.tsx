@@ -30,6 +30,7 @@ import { toast } from 'sonner'
 import { ExpenseFormModal } from '@/components/finance/ExpenseFormModal'
 import { PartialPaymentModal } from '@/components/finance/PartialPaymentModal'
 import { PaymentFormModal } from '@/components/finance/PaymentFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import {
   Badge,
@@ -44,6 +45,7 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { formatCurrency, formatDate, getSaoPauloTodayISO } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { listBrands } from '@/services/brandService'
@@ -77,6 +79,8 @@ const PERIOD_OPTIONS: Array<{ value: FinancePeriodPreset; label: string }> = [
 
 export function FinancePage() {
   const { user } = useAuth()
+  const { canUse, effectivePlanName } = useSubscription()
+  const hasFinanceFull = canUse('finance_full')
   const todayISO = getSaoPauloTodayISO()
 
   const [payments, setPayments] = React.useState<Payment[]>([])
@@ -248,6 +252,17 @@ export function FinancePage() {
           </Button>
         </div>
       </div>
+
+      {!hasFinanceFull && (
+        <PlanNoticeBanner
+          tone="info"
+          badge={effectivePlanName}
+          title="Você está usando o controle financeiro básico do plano Free"
+          description="No plano Creator você desbloqueia controle financeiro completo, gestão dedicada de permutas e histórico avançado de recebimentos."
+          actionLabel="Ver plano Creator"
+          actionTo="/meu-plano?upgrade=creator"
+        />
+      )}
 
       {isLoading ? (
         <div className="flex min-h-[45vh] flex-col items-center justify-center gap-3">

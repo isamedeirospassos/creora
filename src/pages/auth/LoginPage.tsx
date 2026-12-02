@@ -123,6 +123,14 @@ export function LoginPage() {
               Criar conta gratuitamente
             </Link>
           </p>
+          <p className="text-center text-xs text-creora-muted">
+            <Link
+              to="/planos"
+              className="font-medium text-creora-text-secondary hover:text-creora-purple hover:underline"
+            >
+              Ver planos e recursos da CREORA
+            </Link>
+          </p>
         </form>
       </div>
     </AuthSplitLayout>

@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/Button'
 import { Input, Select, Textarea } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
+import { parsePlanBackendError } from '@/lib/planRules'
 import { createDeliverable, updateDeliverable } from '@/services/campaignService'
 import {
   DELIVERABLE_STATUS_LABELS,
@@ -88,6 +90,7 @@ export function DeliverableFormModal({
   onSaved,
 }: DeliverableFormModalProps) {
   const { user } = useAuth()
+  const { effectiveSlug, openUpgradeModal } = useSubscription()
   const {
     register,
     handleSubmit,
@@ -142,7 +145,19 @@ export function DeliverableFormModal({
       onSaved(saved)
       onClose()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao salvar entregável.')
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar entregável.'
+      const planErr = parsePlanBackendError(msg)
+      if (planErr) {
+        onClose()
+        openUpgradeModal({
+          title: 'Limite de entregáveis atingido',
+          description: planErr.message,
+          recommendedSlug:
+            planErr.requiredPlan ?? (effectiveSlug === 'free' ? 'creator' : 'creator_pro'),
+        })
+        return
+      }
+      toast.error(msg)
     }
   }
 

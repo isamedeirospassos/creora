@@ -1,16 +1,19 @@
-import { LogOut, Menu, X } from 'lucide-react'
+import { Crown, LogOut, Menu, X } from 'lucide-react'
 import * as React from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Logo } from '@/components/brand/Logo'
 import { Header } from '@/components/layout/Header'
 import { OnboardingModal } from '@/components/onboarding/OnboardingModal'
 import { NAV_ITEMS } from '@/config/navigation'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { cn } from '@/lib/utils'
 
 export function AppLayout() {
   const { signOut } = useAuth()
+  const { canUse, effectivePlanName, subscription, trialDaysRemaining } =
+    useSubscription()
   const [mobileDrawerOpen, setMobileDrawerOpen] = React.useState(false)
 
   const primaryMobileItems = NAV_ITEMS.filter((item) => item.mobilePrimary)
@@ -49,14 +52,34 @@ export function AppLayout() {
                         : 'text-creora-muted group-hover:text-creora-text'
                     )}
                   />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate flex-1">{item.label}</span>
+                  {item.path === '/contratos' && !canUse('contracts') && (
+                    <span className="rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                      Pro
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>
           ))}
         </nav>
 
-        <div className="border-t border-creora-border p-3.5">
+        <div className="space-y-1.5 border-t border-creora-border p-3.5">
+          <Link
+            to="/meu-plano"
+            className="flex items-center justify-between gap-2 rounded-xl border border-creora-border bg-creora-bg/70 px-3 py-2 text-xs transition-colors hover:border-creora-purple/40 hover:bg-creora-lilac-light/30"
+          >
+            <span className="flex items-center gap-2 font-medium text-creora-text">
+              <Crown className="h-3.5 w-3.5 text-creora-purple" />
+              {effectivePlanName}
+            </span>
+            <span className="rounded-full bg-creora-lilac-light px-2 py-0.5 text-[10px] font-semibold text-creora-purple">
+              {subscription?.status === 'trialing'
+                ? `${trialDaysRemaining}d teste`
+                : 'Plano'}
+            </span>
+          </Link>
+
           <button
             type="button"
             onClick={async () => {
@@ -152,12 +175,29 @@ export function AppLayout() {
                   }
                 >
                   <item.icon className="h-4 w-4 text-creora-purple" />
-                  <span>{item.label}</span>
+                  <span className="flex-1">{item.label}</span>
+                  {item.path === '/contratos' && !canUse('contracts') && (
+                    <span className="rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                      Pro
+                    </span>
+                  )}
                 </NavLink>
               ))}
             </div>
 
-            <div className="border-t border-creora-border p-3.5">
+            <div className="space-y-1.5 border-t border-creora-border p-3.5">
+              <Link
+                to="/meu-plano"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="flex items-center justify-between gap-2 rounded-xl border border-creora-border bg-creora-bg/70 px-3 py-2 text-xs font-medium text-creora-text"
+              >
+                <span className="flex items-center gap-2">
+                  <Crown className="h-3.5 w-3.5 text-creora-purple" />
+                  Meu plano ({effectivePlanName})
+                </span>
+                <span className="text-[11px] text-creora-purple">Gerenciar</span>
+              </Link>
+
               <button
                 type="button"
                 onClick={async () => {

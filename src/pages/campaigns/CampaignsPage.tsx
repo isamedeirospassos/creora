@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import * as React from 'react'
@@ -13,6 +14,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { CampaignFormModal } from '@/components/campaigns/CampaignFormModal'
 import { KanbanBoard } from '@/components/campaigns/KanbanBoard'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -20,7 +22,9 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { diffDaysFromToday, formatCurrency, formatDate, getInitials } from '@/lib/formatters'
+import { parsePlanBackendError } from '@/lib/planRules'
 import { cn } from '@/lib/utils'
 import {
   type CampaignWithStats,
@@ -62,6 +66,14 @@ function MoneyLines({ c }: { c: Campaign }) {
 
 export function CampaignsPage() {
   const { user } = useAuth()
+  const {
+    canUse,
+    checkLimit,
+    effectivePlanName,
+    effectiveSlug,
+    openUpgradeModal,
+    refreshSubscription,
+  } = useSubscription()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [campaigns, setCampaigns] = React.useState<CampaignWithStats[]>([])
@@ -98,15 +110,28 @@ export function CampaignsPage() {
 
   // Abre o formulário via ?nova=1&marca=ID (vindo da página da marca)
   React.useEffect(() => {
-    if (searchParams.get('nova') === '1') {
-      setEditing(null)
-      setDefaultBrandId(searchParams.get('marca') ?? undefined)
-      setFormOpen(true)
+    if (!isLoading && searchParams.get('nova') === '1') {
+      const currentActiveCount = campaigns.filter((c) => !CLOSED.includes(c.status)).length
+      const currentLimit = checkLimit('active_campaigns', currentActiveCount)
+      if (!currentLimit.allowed) {
+        openUpgradeModal({
+          title: `Limite de ${currentLimit.limit} campanhas ativas atingido`,
+          description:
+            effectiveSlug === 'free'
+              ? `No plano Free você pode manter até ${currentLimit.limit} campanhas ativas ao mesmo tempo. Faça upgrade para Creator ou Creator Pro.`
+              : `No plano Creator você pode manter até ${currentLimit.limit} campanhas ativas ao mesmo tempo. Faça upgrade para Creator Pro para campanhas ilimitadas.`,
+          recommendedSlug: effectiveSlug === 'free' ? 'creator' : 'creator_pro',
+        })
+      } else {
+        setEditing(null)
+        setDefaultBrandId(searchParams.get('marca') ?? undefined)
+        setFormOpen(true)
+      }
       searchParams.delete('nova')
       searchParams.delete('marca')
       setSearchParams(searchParams, { replace: true })
     }
-  }, [searchParams, setSearchParams])
+  }, [isLoading, campaigns, checkLimit, effectiveSlug, openUpgradeModal, searchParams, setSearchParams])
 
   const brandOptions = React.useMemo(() => {
     const map = new Map<string, string>()
@@ -129,16 +154,35 @@ export function CampaignsPage() {
 
   const hasFilters = search || statusFilter !== 'all' || typeFilter !== 'all' || brandFilter !== 'all'
 
+  const activeCampaignCount = React.useMemo(
+    () => campaigns.filter((c) => !CLOSED.includes(c.status)).length,
+    [campaigns]
+  )
+  const campaignLimit = checkLimit('active_campaigns', activeCampaignCount)
+  const hasKanban = canUse('kanban')
+  const effectiveView: ViewMode = view === 'kanban' && !hasKanban ? 'list' : view
+
   const changeStatus = async (campaign: CampaignWithStats, status: CampaignStatus) => {
     if (!user || campaign.status === status) return
     const previous = campaign.status
     setCampaigns((prev) => prev.map((c) => (c.id === campaign.id ? { ...c, status } : c)))
     try {
       await updateCampaignStatus(user.id, campaign.id, status)
+      void refreshSubscription()
       toast.success(`Status: ${CAMPAIGN_STATUS_LABELS[status]}`)
     } catch (err) {
       setCampaigns((prev) => prev.map((c) => (c.id === campaign.id ? { ...c, status: previous } : c)))
-      toast.error(err instanceof Error ? err.message : 'Erro ao atualizar status.')
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar status.'
+      const planErr = parsePlanBackendError(msg)
+      if (planErr) {
+        openUpgradeModal({
+          title: 'Limite de campanhas ativas atingido',
+          description: planErr.message,
+          recommendedSlug: planErr.requiredPlan ?? (effectiveSlug === 'free' ? 'creator' : 'creator_pro'),
+        })
+        return
+      }
+      toast.error(msg)
     }
   }
 
@@ -148,6 +192,7 @@ export function CampaignsPage() {
     try {
       await deleteCampaign(user.id, deleting.id)
       setCampaigns((prev) => prev.filter((c) => c.id !== deleting.id))
+      void refreshSubscription()
       toast.success(`Campanha "${deleting.name}" excluída.`)
       setDeleting(null)
     } catch (err) {
@@ -158,6 +203,18 @@ export function CampaignsPage() {
   }
 
   const openNew = () => {
+    if (!campaignLimit.allowed) {
+      const nextPlan = effectiveSlug === 'free' ? 'creator' : 'creator_pro'
+      openUpgradeModal({
+        title: `Limite de ${campaignLimit.limit} campanhas ativas atingido`,
+        description:
+          effectiveSlug === 'free'
+            ? `No plano Free você pode manter até ${campaignLimit.limit} campanhas ativas ao mesmo tempo. Conclua uma campanha atual ou faça upgrade para Creator (até 15) ou Creator Pro (ilimitadas).`
+            : `No plano Creator você pode manter até ${campaignLimit.limit} campanhas ativas ao mesmo tempo. Faça upgrade para o Creator Pro para criar campanhas ilimitadas.`,
+        recommendedSlug: nextPlan,
+      })
+      return
+    }
     setEditing(null)
     setDefaultBrandId(undefined)
     setFormOpen(true)
@@ -192,23 +249,43 @@ export function CampaignsPage() {
             {([
               ['list', LayoutList, 'Lista'],
               ['kanban', Columns3, 'Kanban'],
-            ] as const).map(([mode, Icon, label]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setView(mode)}
-                aria-pressed={view === mode}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                  view === mode
-                    ? 'bg-creora-purple text-white'
-                    : 'text-creora-muted hover:text-creora-text'
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
+            ] as const).map(([mode, Icon, label]) => {
+              const locked = mode === 'kanban' && !hasKanban
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    if (locked) {
+                      openUpgradeModal({
+                        title: 'Kanban completo é exclusivo do Creator Pro',
+                        description:
+                          'Visualize suas campanhas em colunas arrastáveis por etapa no plano Creator Pro.',
+                        recommendedSlug: 'creator_pro',
+                      })
+                      return
+                    }
+                    setView(mode)
+                  }}
+                  aria-pressed={effectiveView === mode}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                    effectiveView === mode
+                      ? 'bg-creora-purple text-white'
+                      : 'text-creora-muted hover:text-creora-text'
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                  {locked && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      Pro
+                    </span>
+                  )}
+                </button>
+              )
+            })}
           </div>
           <Button onClick={openNew}>
             <Plus className="h-4 w-4" />
@@ -216,6 +293,27 @@ export function CampaignsPage() {
           </Button>
         </div>
       </div>
+
+      {!isLoading &&
+        campaignLimit.limit !== null &&
+        (campaignLimit.nearLimit || !campaignLimit.allowed) && (
+          <PlanNoticeBanner
+            tone={!campaignLimit.allowed ? 'warning' : 'info'}
+            badge={effectivePlanName}
+            title={
+              !campaignLimit.allowed
+                ? `Limite de ${campaignLimit.limit} campanhas ativas atingido`
+                : `Você está com ${campaignLimit.current} de ${campaignLimit.limit} campanhas ativas`
+            }
+            description={
+              effectiveSlug === 'free'
+                ? 'Campanhas já cadastradas continuam salvas. Para gerenciar até 15 campanhas ativas ou campanhas ilimitadas, escolha o plano Creator ou Creator Pro.'
+                : 'Suas campanhas existentes permanecem disponíveis. Faça upgrade para Creator Pro para criar campanhas ilimitadas e liberar o Kanban completo.'
+            }
+            actionLabel="Fazer upgrade"
+            actionTo={`/meu-plano?upgrade=${effectiveSlug === 'free' ? 'creator' : 'creator_pro'}`}
+          />
+        )}
 
       <Card>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -307,7 +405,7 @@ export function CampaignsPage() {
             </Button>
           }
         />
-      ) : view === 'kanban' ? (
+      ) : effectiveView === 'kanban' ? (
         <KanbanBoard
           columns={KANBAN_COLUMNS}
           items={filtered}

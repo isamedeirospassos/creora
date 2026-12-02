@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCheck,
   ChevronDown,
+  Crown,
   FolderKanban,
   LogOut,
   Package,
@@ -15,6 +16,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { NAV_ITEMS, resolvePageTitle } from '@/config/navigation'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { formatDateTime, getInitials } from '@/lib/formatters'
 import { listBrands } from '@/services/brandService'
 import { type CampaignWithStats, listCampaigns } from '@/services/campaignService'
@@ -37,6 +39,8 @@ export function Header() {
   const location = useLocation()
   const navigate = useNavigate()
   const { user, profile, signOut } = useAuth()
+  const { effectivePlanName, subscription, trialDaysRemaining } =
+    useSubscription()
   const pageTitle = resolvePageTitle(location.pathname)
 
   // Busca global real
@@ -467,9 +471,25 @@ export function Header() {
               </div>
 
               <Link
+                to="/meu-plano"
+                onClick={() => setProfileMenuOpen(false)}
+                className="mt-1 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium text-creora-text hover:bg-creora-bg"
+              >
+                <span className="flex items-center gap-2">
+                  <Crown className="h-3.5 w-3.5 text-creora-purple" />
+                  Meu plano
+                </span>
+                <span className="rounded-full bg-creora-lilac-light px-2 py-0.5 text-[10px] font-semibold text-creora-purple">
+                  {subscription?.status === 'trialing'
+                    ? `Teste ${trialDaysRemaining}d`
+                    : effectivePlanName}
+                </span>
+              </Link>
+
+              <Link
                 to="/configuracoes"
                 onClick={() => setProfileMenuOpen(false)}
-                className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-creora-text hover:bg-creora-bg"
+                className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-creora-text hover:bg-creora-bg"
               >
                 <Settings className="h-3.5 w-3.5 text-creora-muted" />
                 Meu perfil e preferências

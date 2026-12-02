@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Filter,
   Receipt,
+  Sparkles,
   TrendingUp,
   Video,
   Wallet,
@@ -23,6 +24,7 @@ import {
   YAxis,
 } from 'recharts'
 import { toast } from 'sonner'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import {
   Badge,
@@ -36,6 +38,7 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Input, Select } from '@/components/ui/Input'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { formatCurrency } from '@/lib/formatters'
 import { listBrands } from '@/services/brandService'
 import {
@@ -64,6 +67,9 @@ const PARTNERSHIP_FILTER_OPTIONS = [
 
 export function ReportsPage() {
   const { profile } = useAuth()
+  const { canUse, effectivePlanName, openUpgradeModal } = useSubscription()
+  const hasReportsBasic = canUse('reports_basic')
+  const hasExportReports = canUse('export_reports')
   const [filters, setFilters] = React.useState<ReportFilters>(getDefaultReportFilters)
   const [brands, setBrands] = React.useState<Brand[]>([])
   const [rawData, setRawData] = React.useState<{
@@ -109,6 +115,15 @@ export function ReportsPage() {
   }, [brands, filters.brandId])
 
   const handleExportPDF = async () => {
+    if (!hasExportReports) {
+      openUpgradeModal({
+        title: 'Exportação de relatórios em PDF é exclusiva do Creator Pro',
+        description:
+          'Exporte relatórios executivos em PDF e planilhas Excel para marcas, contabilidade e controle pessoal no plano Creator Pro.',
+        recommendedSlug: 'creator_pro',
+      })
+      return
+    }
     if (!summary) return
     try {
       const { exportReportToPDF } = await import('@/lib/exportReports')
@@ -127,6 +142,15 @@ export function ReportsPage() {
   }
 
   const handleExportExcel = async () => {
+    if (!hasExportReports) {
+      openUpgradeModal({
+        title: 'Exportação de planilhas Excel é exclusiva do Creator Pro',
+        description:
+          'Baixe seus dados e indicadores consolidados em .xlsx com um clique no plano Creator Pro.',
+        recommendedSlug: 'creator_pro',
+      })
+      return
+    }
     if (!summary) return
     try {
       const { exportReportToExcel } = await import('@/lib/exportReports')
@@ -160,6 +184,12 @@ export function ReportsPage() {
           >
             <FileSpreadsheet className="h-4 w-4 text-status-success-text" />
             Exportar Excel
+            {!hasExportReports && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                <Sparkles className="h-2.5 w-2.5" />
+                Pro
+              </span>
+            )}
           </Button>
           <Button
             size="sm"
@@ -168,9 +198,25 @@ export function ReportsPage() {
           >
             <Download className="h-4 w-4" />
             Exportar PDF
+            {!hasExportReports && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                Pro
+              </span>
+            )}
           </Button>
         </div>
       </div>
+
+      {!hasReportsBasic && (
+        <PlanNoticeBanner
+          tone="info"
+          badge={effectivePlanName}
+          title="Você está visualizando o resumo básico do plano Free"
+          description="Relatórios detalhados fazem parte do plano Creator, e relatórios avançados com exportação em PDF e Excel são exclusivos do Creator Pro."
+          actionLabel="Ver planos"
+          actionTo="/meu-plano?upgrade=creator_pro"
+        />
+      )}
 
       {/* Filtros */}
       <Card>

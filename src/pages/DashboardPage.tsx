@@ -28,6 +28,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import {
   Badge,
@@ -40,6 +41,7 @@ import {
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import {
   CREORA_TIMEZONE,
   formatCurrency,
@@ -82,6 +84,13 @@ function buildNextSevenDays(todayISO: string) {
 
 export function DashboardPage() {
   const { profile } = useAuth()
+  const {
+    checkLimit,
+    effectivePlanName,
+    effectiveSlug,
+    subscription,
+    trialDaysRemaining,
+  } = useSubscription()
   const navigate = useNavigate()
   const [summary, setSummary] = React.useState<DashboardSummary | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
@@ -254,6 +263,41 @@ export function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {(() => {
+        const brandLimit = checkLimit('brands')
+        const campaignLimit = checkLimit('active_campaigns')
+
+        if (subscription?.status === 'trialing' && trialDaysRemaining > 0 && trialDaysRemaining <= 3) {
+          return (
+            <PlanNoticeBanner
+              tone="purple"
+              badge={`Teste gratuito · ${trialDaysRemaining} ${trialDaysRemaining === 1 ? 'dia restante' : 'dias restantes'}`}
+              title="Seu período gratuito do Creator Pro está terminando"
+              description="Ao final dos 7 dias, caso não haja uma assinatura ativa, sua conta volta automaticamente para o plano Free mantendo todos os seus dados salvos."
+              actionLabel="Escolher plano"
+              actionTo="/meu-plano"
+            />
+          )
+        }
+
+        if (
+          (brandLimit.limit !== null && (brandLimit.nearLimit || !brandLimit.allowed)) ||
+          (campaignLimit.limit !== null && (campaignLimit.nearLimit || !campaignLimit.allowed))
+        ) {
+          return (
+            <PlanNoticeBanner
+              tone={!brandLimit.allowed || !campaignLimit.allowed ? 'warning' : 'info'}
+              badge={effectivePlanName}
+              title="Você está próxima do limite do seu plano atual"
+              description={`Marcas: ${brandLimit.current}${brandLimit.limit ? `/${brandLimit.limit}` : ''} · Campanhas ativas: ${campaignLimit.current}${campaignLimit.limit ? `/${campaignLimit.limit}` : ''}. Faça upgrade para ampliar sua capacidade sem perder dados.`}
+              actionLabel="Ver planos"
+              actionTo={`/meu-plano?upgrade=${effectiveSlug === 'free' ? 'creator' : 'creator_pro'}`}
+            />
+          )
+        }
+        return null
+      })()}
 
       {/* Convite inicial caso ainda não exista nenhuma marca */}
       {summary.totalBrandsCount === 0 && (

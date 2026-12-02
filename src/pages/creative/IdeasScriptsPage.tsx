@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { IdeaFormModal } from '@/components/creative/IdeaFormModal'
 import { ScriptFormModal } from '@/components/creative/ScriptFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -22,6 +23,7 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { cn, toSafeExternalUrl } from '@/lib/utils'
 import { listBrands } from '@/services/brandService'
 import {
@@ -42,6 +44,8 @@ import {
 
 export function IdeasScriptsPage() {
   const { user } = useAuth()
+  const { canUse, effectivePlanName, openUpgradeModal } = useSubscription()
+  const hasIdeasScripts = canUse('ideas_scripts')
   const [activeTab, setActiveTab] = React.useState<'ideias' | 'roteiros'>('ideias')
   const [ideas, setIdeas] = React.useState<Idea[]>([])
   const [scripts, setScripts] = React.useState<Script[]>([])
@@ -161,6 +165,15 @@ export function IdeasScriptsPage() {
             variant="outline"
             size="sm"
             onClick={() => {
+              if (!hasIdeasScripts) {
+                openUpgradeModal({
+                  title: 'Banco de ideias e roteiros disponível no plano Creator',
+                  description:
+                    'Suas ideias e roteiros já salvos permanecem visíveis. Faça upgrade para o Creator para criar novos roteiros.',
+                  recommendedSlug: 'creator',
+                })
+                return
+              }
               setEditingScript(null)
               setConvertFromIdea(null)
               setScriptFormOpen(true)
@@ -168,10 +181,24 @@ export function IdeasScriptsPage() {
           >
             <FileSignature className="h-4 w-4" />
             Novo roteiro
+            {!hasIdeasScripts && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                Creator
+              </span>
+            )}
           </Button>
           <Button
             size="sm"
             onClick={() => {
+              if (!hasIdeasScripts) {
+                openUpgradeModal({
+                  title: 'Banco de ideias e roteiros disponível no plano Creator',
+                  description:
+                    'Suas ideias e roteiros já salvos permanecem visíveis. Faça upgrade para o Creator para registrar novas ideias.',
+                  recommendedSlug: 'creator',
+                })
+                return
+              }
               setEditingIdea(null)
               setIdeaFormOpen(true)
             }}
@@ -181,6 +208,17 @@ export function IdeasScriptsPage() {
           </Button>
         </div>
       </div>
+
+      {!hasIdeasScripts && (
+        <PlanNoticeBanner
+          tone="info"
+          badge={effectivePlanName}
+          title="Criação no Banco de ideias e roteiros disponível a partir do plano Creator"
+          description="Todo o seu acervo já cadastrado permanece acessível para leitura. Faça upgrade para o Creator para adicionar novas ideias e roteiros."
+          actionLabel="Fazer upgrade"
+          actionTo="/meu-plano?upgrade=creator"
+        />
+      )}
 
       {/* Abas e filtros */}
       <Card>
@@ -275,6 +313,15 @@ export function IdeasScriptsPage() {
             action={
               <Button
                 onClick={() => {
+                  if (!hasIdeasScripts) {
+                    openUpgradeModal({
+                      title: 'Banco de ideias e roteiros disponível no plano Creator',
+                      description:
+                        'Suas ideias e roteiros já salvos permanecem visíveis. Faça upgrade para o Creator para registrar novas ideias.',
+                      recommendedSlug: 'creator',
+                    })
+                    return
+                  }
                   setEditingIdea(null)
                   setIdeaFormOpen(true)
                 }}
@@ -405,6 +452,15 @@ export function IdeasScriptsPage() {
           action={
             <Button
               onClick={() => {
+                if (!hasIdeasScripts) {
+                  openUpgradeModal({
+                    title: 'Banco de ideias e roteiros disponível no plano Creator',
+                    description:
+                      'Suas ideias e roteiros já salvos permanecem visíveis. Faça upgrade para o Creator para criar novos roteiros.',
+                    recommendedSlug: 'creator',
+                  })
+                  return
+                }
                 setEditingScript(null)
                 setConvertFromIdea(null)
                 setScriptFormOpen(true)

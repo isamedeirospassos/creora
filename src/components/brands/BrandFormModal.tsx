@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/Button'
 import { Input, Select, Textarea } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { getInitials } from '@/lib/formatters'
+import { parsePlanBackendError } from '@/lib/planRules'
 import {
   createBrand,
   updateBrand,
@@ -87,6 +89,7 @@ export function BrandFormModal({
   brandToEdit,
 }: BrandFormModalProps) {
   const { user } = useAuth()
+  const { openUpgradeModal, refreshSubscription } = useSubscription()
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [logoUrl, setLogoUrl] = React.useState<string | null>(null)
   const [isUploadingLogo, setIsUploadingLogo] = React.useState(false)
@@ -205,6 +208,7 @@ export function BrandFormModal({
         ? await updateBrand(user.id, brandToEdit.id, payload)
         : await createBrand(user.id, payload)
 
+      void refreshSubscription()
       toast.success(
         brandToEdit
           ? 'Marca atualizada com sucesso!'
@@ -213,7 +217,18 @@ export function BrandFormModal({
       onSaved(saved)
       onClose()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao salvar marca.')
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar marca.'
+      const planErr = parsePlanBackendError(msg)
+      if (planErr) {
+        onClose()
+        openUpgradeModal({
+          title: 'Limite de marcas atingido',
+          description: planErr.message,
+          recommendedSlug: planErr.requiredPlan ?? 'creator',
+        })
+        return
+      }
+      toast.error(msg)
     }
   }
 

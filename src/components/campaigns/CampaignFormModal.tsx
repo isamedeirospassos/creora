@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/Button'
 import { Input, Select, Textarea } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { isValidMoney, moneyToInput, parseMoney } from '@/lib/money'
+import { parsePlanBackendError } from '@/lib/planRules'
 import { listBrands } from '@/services/brandService'
 import {
   createCampaign,
@@ -93,6 +95,7 @@ export function CampaignFormModal({
   defaultBrandId,
 }: CampaignFormModalProps) {
   const { user } = useAuth()
+  const { effectiveSlug, openUpgradeModal, refreshSubscription } = useSubscription()
   const [brands, setBrands] = React.useState<Brand[]>([])
   const [brandsLoaded, setBrandsLoaded] = React.useState(false)
   const [contracts, setContracts] = React.useState<Array<{ id: string; title: string }>>([])
@@ -182,11 +185,24 @@ export function CampaignFormModal({
         ? await updateCampaign(user.id, campaignToEdit.id, input)
         : await createCampaign(user.id, input)
 
+      void refreshSubscription()
       toast.success(campaignToEdit ? 'Campanha atualizada!' : 'Campanha cadastrada!')
       onSaved(saved)
       onClose()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao salvar campanha.')
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar campanha.'
+      const planErr = parsePlanBackendError(msg)
+      if (planErr) {
+        onClose()
+        openUpgradeModal({
+          title: 'Limite de campanhas ativas atingido',
+          description: planErr.message,
+          recommendedSlug:
+            planErr.requiredPlan ?? (effectiveSlug === 'free' ? 'creator' : 'creator_pro'),
+        })
+        return
+      }
+      toast.error(msg)
     }
   }
 

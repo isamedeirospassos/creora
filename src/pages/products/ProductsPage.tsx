@@ -5,6 +5,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Truck,
   X,
@@ -14,6 +15,7 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { EventFormModal } from '@/components/agenda/EventFormModal'
 import { ProductFormModal } from '@/components/products/ProductFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -21,6 +23,7 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { diffDaysFromToday, formatCurrency, formatDate, getInitials } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { listBrands } from '@/services/brandService'
@@ -41,6 +44,8 @@ const STATUS_KEYS = Object.keys(PRODUCT_STATUS_LABELS) as ProductStatus[]
 
 export function ProductsPage() {
   const { user } = useAuth()
+  const { canUse, effectivePlanName, openUpgradeModal } = useSubscription()
+  const hasProducts = canUse('products')
   const [products, setProducts] = React.useState<Product[]>([])
   const [brands, setBrands] = React.useState<Brand[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
@@ -138,14 +143,40 @@ export function ProductsPage() {
 
         <Button
           onClick={() => {
+            if (!hasProducts) {
+              openUpgradeModal({
+                title: 'Produtos recebidos e permutas estão no plano Creator',
+                description:
+                  'Seus produtos já cadastrados continuam disponíveis. Faça upgrade para o Creator para cadastrar novos envios e rastreamentos.',
+                recommendedSlug: 'creator',
+              })
+              return
+            }
             setEditing(null)
             setFormOpen(true)
           }}
         >
           <Plus className="h-4 w-4" />
           Novo produto
+          {!hasProducts && (
+            <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              <Sparkles className="h-2.5 w-2.5" />
+              Creator
+            </span>
+          )}
         </Button>
       </div>
+
+      {!hasProducts && (
+        <PlanNoticeBanner
+          tone="info"
+          badge={effectivePlanName}
+          title="Cadastro de novos produtos recebidos disponível a partir do plano Creator"
+          description="Você continua podendo consultar os produtos já registrados. Assine o plano Creator ou Creator Pro para cadastrar novos produtos e rastreios."
+          actionLabel="Fazer upgrade"
+          actionTo="/meu-plano?upgrade=creator"
+        />
+      )}
 
       {/* Filtros */}
       <Card>
@@ -219,6 +250,15 @@ export function ProductsPage() {
           action={
             <Button
               onClick={() => {
+                if (!hasProducts) {
+                  openUpgradeModal({
+                    title: 'Produtos recebidos e permutas estão no plano Creator',
+                    description:
+                      'Seus produtos já cadastrados continuam disponíveis. Faça upgrade para o Creator para cadastrar novos envios e rastreamentos.',
+                    recommendedSlug: 'creator',
+                  })
+                  return
+                }
                 setEditing(null)
                 setFormOpen(true)
               }}

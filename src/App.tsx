@@ -4,6 +4,7 @@ import { Toaster } from 'sonner'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { FullScreenLoader, Spinner } from '@/components/ui/Spinner'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import { SubscriptionProvider } from '@/contexts/SubscriptionContext'
 import { isSupabaseConfigured } from '@/lib/supabase'
 import { SetupGuidePage } from '@/pages/SetupGuidePage'
 
@@ -80,6 +81,16 @@ const ReportsPage = React.lazy(() =>
 const SettingsPage = React.lazy(() =>
   import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
+const PlansComparisonPage = React.lazy(() =>
+  import('@/pages/subscription/PlansComparisonPage').then((m) => ({
+    default: m.PlansComparisonPage,
+  }))
+)
+const MyPlanPage = React.lazy(() =>
+  import('@/pages/subscription/MyPlanPage').then((m) => ({
+    default: m.MyPlanPage,
+  }))
+)
 
 function ProtectedGuard() {
   const { session, isLoading } = useAuth()
@@ -92,6 +103,15 @@ function PublicOnlyGuard() {
   const { session, isLoading } = useAuth()
   if (isLoading) return <FullScreenLoader />
   if (session) return <Navigate to="/" replace />
+  return <Outlet />
+}
+
+function PlansRouteWrapper() {
+  const { session, isLoading } = useAuth()
+  if (isLoading) return <FullScreenLoader />
+  if (session) {
+    return <AppLayout />
+  }
   return <Outlet />
 }
 
@@ -108,47 +128,55 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter basename={import.meta.env.BASE_URL}>
-        <React.Suspense
-          fallback={
-            <div className="flex min-h-screen items-center justify-center bg-creora-bg">
-              <Spinner className="h-6 w-6" />
-            </div>
-          }
-        >
-          <Routes>
-            {/* Rotas públicas de autenticação */}
-            <Route element={<PublicOnlyGuard />}>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/cadastro" element={<RegisterPage />} />
-              <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
-            </Route>
-
-            {/* Callback OAuth (Google) e Redefinição de senha */}
-            <Route path="/auth/callback" element={<AuthCallbackPage />} />
-            <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
-
-            {/* Rotas autenticadas da CREORA */}
-            <Route element={<ProtectedGuard />}>
-              <Route element={<AppLayout />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="/marcas" element={<BrandsListPage />} />
-                <Route path="/marcas/:id" element={<BrandDetailsPage />} />
-                <Route path="/campanhas" element={<CampaignsPage />} />
-                <Route path="/campanhas/:id" element={<CampaignDetailsPage />} />
-                <Route path="/agenda" element={<AgendaPage />} />
-                <Route path="/financeiro" element={<FinancePage />} />
-                <Route path="/produtos" element={<ProductsPage />} />
-                <Route path="/ideias" element={<IdeasScriptsPage />} />
-                <Route path="/contratos" element={<ContractsPage />} />
-                <Route path="/relatorios" element={<ReportsPage />} />
-                <Route path="/configuracoes" element={<SettingsPage />} />
+        <SubscriptionProvider>
+          <React.Suspense
+            fallback={
+              <div className="flex min-h-screen items-center justify-center bg-creora-bg">
+                <Spinner className="h-6 w-6" />
+              </div>
+            }
+          >
+            <Routes>
+              {/* Rotas públicas de autenticação */}
+              <Route element={<PublicOnlyGuard />}>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/cadastro" element={<RegisterPage />} />
+                <Route path="/recuperar-senha" element={<ForgotPasswordPage />} />
               </Route>
-            </Route>
 
-            {/* Fallback seguro */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </React.Suspense>
+              {/* Página pública de comparação de planos (também funciona logada dentro do layout) */}
+              <Route element={<PlansRouteWrapper />}>
+                <Route path="/planos" element={<PlansComparisonPage />} />
+              </Route>
+
+              {/* Callback OAuth (Google) e Redefinição de senha */}
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
+              <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
+
+              {/* Rotas autenticadas da CREORA */}
+              <Route element={<ProtectedGuard />}>
+                <Route element={<AppLayout />}>
+                  <Route index element={<DashboardPage />} />
+                  <Route path="/marcas" element={<BrandsListPage />} />
+                  <Route path="/marcas/:id" element={<BrandDetailsPage />} />
+                  <Route path="/campanhas" element={<CampaignsPage />} />
+                  <Route path="/campanhas/:id" element={<CampaignDetailsPage />} />
+                  <Route path="/agenda" element={<AgendaPage />} />
+                  <Route path="/financeiro" element={<FinancePage />} />
+                  <Route path="/produtos" element={<ProductsPage />} />
+                  <Route path="/ideias" element={<IdeasScriptsPage />} />
+                  <Route path="/contratos" element={<ContractsPage />} />
+                  <Route path="/relatorios" element={<ReportsPage />} />
+                  <Route path="/configuracoes" element={<SettingsPage />} />
+                  <Route path="/meu-plano" element={<MyPlanPage />} />
+                </Route>
+              </Route>
+
+              {/* Fallback seguro */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </React.Suspense>
+        </SubscriptionProvider>
       </BrowserRouter>
 
       <Toaster

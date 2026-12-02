@@ -49,6 +49,7 @@ Aplicação SaaS moderna para gestão profissional de carreira UGC (marcas, camp
    - `supabase/migrations/00003_campaign_uniqueness.sql`
    - `supabase/migrations/00004_agenda_and_tasks.sql`
    - `supabase/migrations/00005_creative_assets_and_indexes.sql`
+   - `supabase/migrations/00006_subscriptions_and_plans.sql`
 3. Em **Project Settings → API**, copie a **Project URL** e a chave pública **`anon` / `publishable`** (nunca utilize a chave `service_role` no frontend).
 4. Na raiz deste repositório, copie `.env.example` para `.env` e preencha:
 
@@ -84,3 +85,29 @@ npm run dev
 # Verificar tipagem TypeScript e gerar build de produção
 npm run build
 ```
+
+---
+
+## Planos, Assinaturas e Gateway de Pagamento (Migration 00006 + Edge Functions)
+
+- **Planos configurados**:
+  - **Free** (`free`, R$ 0,00/mês): até 2 marcas, até 3 campanhas ativas, entregáveis básicos (até 5 por campanha), agenda/financeiro/dashboard básicos.
+  - **Creator** (`creator`, R$ 19,90/mês): marcas ilimitadas, até 15 campanhas ativas, até 20 entregáveis por campanha, agenda/financeiro completos, permutas, produtos recebidos, banco de ideias e roteiros, relatórios básicos.
+  - **Creator Pro** (`creator_pro`, R$ 34,90/mês): campanhas e entregáveis ilimitados, Kanban completo, contratos e direitos de imagem, relatórios avançados e exportação em PDF/Excel.
+- **Período de teste**: novas contas recebem 7 dias gratuitos do **Creator Pro** (`status = 'trialing'`), retornando automaticamente para **Free** ao término caso não exista assinatura paga — preservando 100% dos dados cadastrados.
+- **Segurança & Banco de Dados**:
+  - Limites e recursos exclusivos são validados por **triggers PostgreSQL** e RLS (`user_subscriptions` e `subscription_payments` possuem somente política `SELECT` para o próprio usuário).
+  - Nenhum dado de cartão é armazenado na CREORA e nenhum plano pago é liberado apenas pelo clique no frontend.
+
+### Credenciais do Gateway (Configurar apenas como Secrets nas Edge Functions do Supabase)
+
+As Edge Functions ficam em `supabase/functions/create-checkout-session/index.ts` e `supabase/functions/payment-webhook/index.ts`. Configure as chaves privadas no Supabase (`supabase secrets set ...`), **nunca** no `.env` do frontend:
+
+- Para **Stripe** (`PAYMENT_PROVIDER=stripe`):
+  - `STRIPE_SECRET_KEY`
+  - `STRIPE_WEBHOOK_SECRET`
+  - `STRIPE_PRICE_CREATOR_MONTHLY`, `STRIPE_PRICE_CREATOR_PRO_MONTHLY` (e `*_ANNUAL` quando ativar ciclo anual)
+- Para **Asaas — Cartão e Pix recorrente no Brasil** (`PAYMENT_PROVIDER=asaas`):
+  - `ASAAS_API_KEY`
+  - `ASAAS_WEBHOOK_TOKEN`
+  - `ASAAS_BASE_URL` (opcional; padrão `https://api.asaas.com/v3`, ou `https://sandbox.asaas.com/api/v3` em homologação)

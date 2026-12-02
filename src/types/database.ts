@@ -594,3 +594,117 @@ export interface AppNotification {
   read_at: string | null
   created_at: string
 }
+
+// ============================================================================
+// PLANOS E ASSINATURAS
+// ============================================================================
+
+export type PlanSlug = 'free' | 'creator' | 'creator_pro'
+
+export type SubscriptionStatus =
+  | 'trialing'
+  | 'active'
+  | 'past_due'
+  | 'canceled'
+  | 'expired'
+
+export type BillingCycle = 'monthly' | 'annual'
+
+export type PaymentProvider = 'stripe' | 'asaas'
+
+export interface PlanLimits {
+  max_brands: number | null
+  max_active_campaigns: number | null
+  max_deliverables_per_campaign: number | null
+  agenda_full: boolean
+  finance_full: boolean
+  barter_management: boolean
+  products: boolean
+  ideas_scripts: boolean
+  dashboard_full: boolean
+  reports_basic: boolean
+  kanban: boolean
+  reports_advanced: boolean
+  contracts: boolean
+  image_rights: boolean
+  export_reports: boolean
+  advanced_notifications: boolean
+  advanced_analytics: boolean
+}
+
+export type PlanFeatureKey = keyof Omit<
+  PlanLimits,
+  'max_brands' | 'max_active_campaigns' | 'max_deliverables_per_campaign'
+>
+
+export interface SubscriptionPlan {
+  id: string
+  name: string
+  slug: PlanSlug
+  description: string
+  monthly_price: number
+  annual_price: number | null
+  features: string[]
+  limits: PlanLimits
+  sort_order: number
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface UserSubscription {
+  id: string
+  user_id: string
+  plan_id: string
+  scheduled_plan_id: string | null
+  status: SubscriptionStatus
+  billing_cycle: BillingCycle
+  started_at: string
+  current_period_start: string
+  current_period_end: string | null
+  cancel_at_period_end: boolean
+  canceled_at: string | null
+  trial_ends_at: string | null
+  payment_provider: PaymentProvider | null
+  provider_customer_id: string | null
+  provider_subscription_id: string | null
+  created_at: string
+  updated_at: string
+  plan?: SubscriptionPlan | null
+  scheduled_plan?: SubscriptionPlan | null
+}
+
+export interface SubscriptionPayment {
+  id: string
+  user_id: string
+  subscription_id: string
+  amount: number
+  status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  payment_method: string | null
+  payment_provider: PaymentProvider | null
+  provider_payment_id: string | null
+  invoice_url: string | null
+  paid_at: string | null
+  created_at: string
+}
+
+export interface SubscriptionUsage {
+  brandsCount: number
+  activeCampaignsCount: number
+}
+
+export const SUBSCRIPTION_STATUS_LABELS: Record<SubscriptionStatus, string> = {
+  trialing: 'Período de teste (7 dias)',
+  active: 'Ativo',
+  past_due: 'Pagamento pendente',
+  canceled: 'Cancelado',
+  expired: 'Expirado',
+}
+
+export const SUBSCRIPTION_STATUS_TONE: Record<SubscriptionStatus, BadgeTone> = {
+  trialing: 'purple',
+  active: 'success',
+  past_due: 'danger',
+  canceled: 'warning',
+  expired: 'muted',
+}

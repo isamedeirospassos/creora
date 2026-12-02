@@ -2,6 +2,7 @@ import {
   BarChart3,
   Building2,
   CalendarDays,
+  Crown,
   FileText,
   FolderKanban,
   LayoutDashboard,
@@ -80,6 +81,12 @@ export const NAV_ITEMS: NavItem[] = [
     stage: 6,
   },
   {
+    label: 'Meu plano',
+    path: '/meu-plano',
+    icon: Crown,
+    stage: 6,
+  },
+  {
     label: 'Configurações',
     path: '/configuracoes',
     icon: Settings,
@@ -91,6 +98,8 @@ export function resolvePageTitle(pathname: string): string {
   if (pathname === '/') return 'Dashboard'
   if (pathname.startsWith('/marcas/')) return 'Detalhes da marca'
   if (pathname.startsWith('/campanhas/')) return 'Detalhes da campanha'
+  if (pathname.startsWith('/meu-plano')) return 'Meu plano'
+  if (pathname.startsWith('/planos')) return 'Planos e preços'
   const match = NAV_ITEMS.find(
     (item) => item.path !== '/' && pathname.startsWith(item.path)
   )

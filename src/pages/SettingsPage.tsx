@@ -3,18 +3,22 @@ import {
   Bell,
   Calendar,
   Camera,
+  Crown,
   Lock,
   LogOut,
   Mail,
+  Sparkles,
   Trash2,
   User as UserIcon,
 } from 'lucide-react'
 import * as React from 'react'
 import { useForm } from 'react-hook-form'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { Button } from '@/components/ui/Button'
 import {
+  Badge,
   Card,
   CardContent,
   CardDescription,
@@ -23,7 +27,9 @@ import {
 } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { useAuth } from '@/contexts/AuthContext'
-import { formatDate, getInitials } from '@/lib/formatters'
+import { useSubscription } from '@/contexts/SubscriptionContext'
+import { formatCurrency, formatDate, getInitials } from '@/lib/formatters'
+import { PLAN_CATALOG_DEFAULT } from '@/lib/planRules'
 import { getSupabase } from '@/lib/supabase'
 import { updateProfileData, uploadProfileAvatar } from '@/services/profileService'
 import type { NotificationPreferences } from '@/types/database'
@@ -88,6 +94,14 @@ const PREFERENCE_ITEMS: Array<{
 
 export function SettingsPage() {
   const { user, profile, refreshProfile, signOut } = useAuth()
+  const {
+    checkLimit,
+    effectivePlanName,
+    effectiveSlug,
+    plans,
+    subscription,
+    trialDaysRemaining,
+  } = useSubscription()
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [isUploadingAvatar, setIsUploadingAvatar] = React.useState(false)
   const [isSavingPrefs, setIsSavingPrefs] = React.useState(false)
@@ -214,6 +228,130 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
+      {/* Plano e Assinatura */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Crown className="h-4 w-4 text-creora-purple" />
+                Planos e assinatura
+              </CardTitle>
+              <CardDescription>
+                Acompanhe seu plano atual, consumo dos limites e compare os planos da CREORA.
+              </CardDescription>
+            </div>
+            <Badge variant={effectiveSlug === 'free' ? 'default' : 'purple'}>
+              {effectivePlanName}
+              {subscription?.status === 'trialing' && trialDaysRemaining > 0
+                ? ` · Teste (${trialDaysRemaining}d)`
+                : ''}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col gap-3 rounded-xl border border-creora-border bg-creora-bg/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-creora-text">
+                {subscription?.status === 'trialing' && trialDaysRemaining > 0
+                  ? `Você está no período de teste gratuito do Creator Pro (${trialDaysRemaining} ${trialDaysRemaining === 1 ? 'dia restante' : 'dias restantes'}).`
+                  : `Sua conta opera atualmente no plano ${effectivePlanName}.`}
+              </p>
+              {(() => {
+                const bl = checkLimit('brands')
+                const cl = checkLimit('active_campaigns')
+                return (
+                  <p className="text-xs text-creora-muted">
+                    Marcas: {bl.current}
+                    {bl.limit !== null ? `/${bl.limit}` : ' (ilimitado)'} · Campanhas ativas:{' '}
+                    {cl.current}
+                    {cl.limit !== null ? `/${cl.limit}` : ' (ilimitado)'}
+                  </p>
+                )
+              })()}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link to="/planos">
+                <Button variant="outline" size="sm">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Comparar planos
+                </Button>
+              </Link>
+              <Link to="/meu-plano">
+                <Button size="sm">Gerenciar assinatura</Button>
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            {(['free', 'creator', 'creator_pro'] as const).map((slug) => {
+              const fromDb = plans.find((p) => p.slug === slug)
+              const fallback = PLAN_CATALOG_DEFAULT[slug]
+              const name = fromDb?.name ?? fallback.name
+              const price = fromDb?.monthly_price ?? fallback.monthly_price
+              const isCurrent = effectiveSlug === slug
+              const isPro = slug === 'creator_pro'
+
+              return (
+                <div
+                  key={slug}
+                  className={`flex flex-col justify-between rounded-xl border p-3.5 ${
+                    isPro
+                      ? 'border-creora-purple/60 bg-creora-lilac-light/20'
+                      : 'border-creora-border bg-white'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-heading text-sm font-semibold text-creora-text">
+                        {name}
+                      </span>
+                      {isCurrent ? (
+                        <Badge variant="purple">Atual</Badge>
+                      ) : isPro ? (
+                        <Badge variant="default">Mais completo</Badge>
+                      ) : null}
+                    </div>
+                    <p className="font-heading text-lg font-semibold text-creora-text">
+                      {formatCurrency(price)}
+                      <span className="text-xs font-normal text-creora-muted">/mês</span>
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-creora-muted">
+                      {fromDb?.description ?? fallback.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-3">
+                    <Link
+                      to={
+                        isCurrent
+                          ? '/meu-plano'
+                          : slug === 'free'
+                            ? '/meu-plano'
+                            : `/meu-plano?upgrade=${slug}`
+                      }
+                      className="block"
+                    >
+                      <Button
+                        variant={isCurrent ? 'outline' : isPro ? 'primary' : 'outline'}
+                        size="sm"
+                        className="w-full"
+                      >
+                        {isCurrent
+                          ? 'Ver detalhes'
+                          : slug === 'free'
+                            ? 'Ver plano Free'
+                            : `Escolher ${name}`}
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Perfil Pessoal */}
       <Card>
         <CardHeader>

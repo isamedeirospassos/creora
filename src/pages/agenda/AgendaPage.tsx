@@ -23,6 +23,7 @@ import { EventCard } from '@/components/agenda/EventCard'
 import { EventFormModal } from '@/components/agenda/EventFormModal'
 import { RescheduleModal } from '@/components/agenda/RescheduleModal'
 import { TaskFormModal } from '@/components/agenda/TaskFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import {
   Badge,
@@ -37,6 +38,7 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import {
   addDaysISO,
   addMonthsISO,
@@ -84,6 +86,8 @@ const EVENT_STATUS_KEYS = Object.keys(EVENT_STATUS_LABELS) as CalendarEventStatu
 
 export function AgendaPage() {
   const { user } = useAuth()
+  const { canUse, effectivePlanName } = useSubscription()
+  const hasFullAgenda = canUse('agenda_full')
   const [searchParams, setSearchParams] = useSearchParams()
 
   const initialTab: AgendaTab =
@@ -419,6 +423,17 @@ export function AgendaPage() {
           </Button>
         </div>
       </div>
+
+      {!hasFullAgenda && (
+        <PlanNoticeBanner
+          tone="info"
+          badge={effectivePlanName}
+          title="Você está utilizando a agenda básica do plano Free"
+          description="No plano Creator você libera a agenda completa de produção, e no Creator Pro recebe notificações e lembretes avançados."
+          actionLabel="Ver planos"
+          actionTo="/meu-plano?upgrade=creator"
+        />
+      )}
 
       {/* Resumo rápido */}
       <div className="grid gap-3 sm:grid-cols-3">

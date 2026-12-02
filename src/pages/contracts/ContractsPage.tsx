@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -15,6 +16,7 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AttachmentFormModal } from '@/components/contracts/AttachmentFormModal'
 import { ContractFormModal } from '@/components/contracts/ContractFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -22,6 +24,7 @@ import { Select } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { diffDaysFromToday, formatDate } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { listBrands } from '@/services/brandService'
@@ -51,6 +54,8 @@ function formatBytes(bytes: number | null): string {
 
 export function ContractsPage() {
   const { user } = useAuth()
+  const { canUse, effectivePlanName, openUpgradeModal } = useSubscription()
+  const hasContracts = canUse('contracts')
   const [activeTab, setActiveTab] = React.useState<'contratos' | 'documentos'>(
     'contratos'
   )
@@ -231,25 +236,65 @@ export function ContractsPage() {
             variant="outline"
             size="sm"
             onClick={() => {
+              if (!hasContracts) {
+                openUpgradeModal({
+                  title: 'Contratos e direitos de imagem são recursos Creator Pro',
+                  description:
+                    'Você pode visualizar e baixar documentos já salvos normalmente. Faça upgrade para o Creator Pro para adicionar novos contratos e anexos.',
+                  recommendedSlug: 'creator_pro',
+                })
+                return
+              }
               setAttachContractId(undefined)
               setAttachFormOpen(true)
             }}
           >
             <Paperclip className="h-4 w-4" />
             Anexar documento
+            {!hasContracts && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                <Sparkles className="h-2.5 w-2.5" />
+                Pro
+              </span>
+            )}
           </Button>
           <Button
             size="sm"
             onClick={() => {
+              if (!hasContracts) {
+                openUpgradeModal({
+                  title: 'Gestão de contratos é exclusiva do Creator Pro',
+                  description:
+                    'Controle vencimentos contratuais e direitos de uso de imagem com o plano Creator Pro. Seus contratos já cadastrados continuam visíveis.',
+                  recommendedSlug: 'creator_pro',
+                })
+                return
+              }
               setEditingContract(null)
               setContractFormOpen(true)
             }}
           >
             <Plus className="h-4 w-4" />
             Novo contrato
+            {!hasContracts && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                Pro
+              </span>
+            )}
           </Button>
         </div>
       </div>
+
+      {!hasContracts && (
+        <PlanNoticeBanner
+          tone="purple"
+          badge={`${effectivePlanName} · Recurso Creator Pro`}
+          title="Gestão de contratos e direitos de uso de imagem faz parte do Creator Pro"
+          description="Todos os contratos e arquivos já cadastrados na sua conta permanecem disponíveis para consulta e download. Para criar novos contratos ou anexar novos documentos, faça upgrade para o Creator Pro."
+          actionLabel="Conhecer Creator Pro"
+          actionTo="/meu-plano?upgrade=creator_pro"
+        />
+      )}
 
       {/* Alertas de vencimento */}
       {contractAlerts.length > 0 && (
@@ -388,6 +433,15 @@ export function ContractsPage() {
             action={
               <Button
                 onClick={() => {
+                  if (!hasContracts) {
+                    openUpgradeModal({
+                      title: 'Gestão de contratos é exclusiva do Creator Pro',
+                      description:
+                        'Controle vencimentos contratuais e direitos de uso de imagem com o plano Creator Pro. Seus contratos já cadastrados continuam visíveis.',
+                      recommendedSlug: 'creator_pro',
+                    })
+                    return
+                  }
                   setEditingContract(null)
                   setContractFormOpen(true)
                 }}
@@ -518,6 +572,15 @@ export function ContractsPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        if (!hasContracts) {
+                          openUpgradeModal({
+                            title: 'Contratos e direitos de imagem são recursos Creator Pro',
+                            description:
+                              'Você pode visualizar e baixar documentos já salvos normalmente. Faça upgrade para o Creator Pro para anexar novos documentos.',
+                            recommendedSlug: 'creator_pro',
+                          })
+                          return
+                        }
                         setAttachContractId(contract.id)
                         setAttachFormOpen(true)
                       }}
@@ -562,6 +625,15 @@ export function ContractsPage() {
           action={
             <Button
               onClick={() => {
+                if (!hasContracts) {
+                  openUpgradeModal({
+                    title: 'Contratos e direitos de imagem são recursos Creator Pro',
+                    description:
+                      'Você pode visualizar e baixar documentos já salvos normalmente. Faça upgrade para o Creator Pro para anexar novos documentos.',
+                    recommendedSlug: 'creator_pro',
+                  })
+                  return
+                }
                 setAttachContractId(undefined)
                 setAttachFormOpen(true)
               }}

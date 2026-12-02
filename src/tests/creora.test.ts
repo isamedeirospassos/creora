@@ -8,9 +8,25 @@ import {
 } from '@/lib/calendar'
 import { formatCurrency, formatDate } from '@/lib/formatters'
 import { isValidMoney, moneyToInput, parseMoney } from '@/lib/money'
+import {
+  PLAN_CATALOG_DEFAULT,
+  checkNumericLimit,
+  getLimitsForSlug,
+  getTrialDaysRemaining,
+  hasPlanFeature,
+  parsePlanBackendError,
+  resolveEffectivePlanSlug,
+} from '@/lib/planRules'
 import { computeFinanceMetrics } from '@/services/financeService'
 import { computeReportSummary } from '@/services/reportsService'
-import type { Campaign, Deliverable, Expense, Payment } from '@/types/database'
+import type {
+  Campaign,
+  Deliverable,
+  Expense,
+  Payment,
+  SubscriptionPlan,
+  UserSubscription,
+} from '@/types/database'
 
 describe('CREORA — Formatação e utilitários monetários/datas', () => {
   it('converte e formata valores monetários corretamente', () => {
@@ -228,5 +244,111 @@ describe('CREORA — Regras financeiras e separação estrita de permutas', () =
     expect(report.deliveriesEvaluatedCount).toBe(2)
     expect(report.onTimeRatePercent).toBe(50)
     expect(report.averageTicketPerCampaign).toBe(1400)
+  })
+})
+
+describe('CREORA — Planos, Trial de 7 dias, Limites e Permissões', () => {
+  const samplePlans: SubscriptionPlan[] = (['free', 'creator', 'creator_pro'] as const).map(
+    (slug, idx) => ({
+      id: `plan-${idx}`,
+      slug,
+      name: PLAN_CATALOG_DEFAULT[slug].name,
+      description: PLAN_CATALOG_DEFAULT[slug].description,
+      monthly_price: PLAN_CATALOG_DEFAULT[slug].monthly_price,
+      annual_price: PLAN_CATALOG_DEFAULT[slug].annual_price,
+      features: PLAN_CATALOG_DEFAULT[slug].features,
+      limits: PLAN_CATALOG_DEFAULT[slug].limits,
+      sort_order: idx + 1,
+      is_active: true,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    })
+  )
+
+  it('concede Creator Pro durante os 7 dias de teste e volta para Free após expiração', () => {
+    const now = new Date('2026-12-01T12:00:00Z').getTime()
+    const trialingSub: UserSubscription = {
+      id: 'sub-1',
+      user_id: 'u1',
+      plan_id: 'plan-2',
+      scheduled_plan_id: null,
+      status: 'trialing',
+      billing_cycle: 'monthly',
+      started_at: '2026-12-01T12:00:00Z',
+      current_period_start: '2026-12-01T12:00:00Z',
+      current_period_end: '2026-12-08T12:00:00Z',
+      canceled_at: null,
+      cancel_at_period_end: false,
+      trial_ends_at: '2026-12-08T12:00:00Z',
+      payment_provider: null,
+      provider_customer_id: null,
+      provider_subscription_id: null,
+      created_at: '2026-12-01T12:00:00Z',
+      updated_at: '2026-12-01T12:00:00Z',
+    }
+
+    expect(resolveEffectivePlanSlug(trialingSub, samplePlans, now)).toBe('creator_pro')
+    expect(getTrialDaysRemaining(trialingSub, now)).toBe(7)
+
+    const afterExpiry = new Date('2026-12-09T00:00:00Z').getTime()
+    expect(resolveEffectivePlanSlug(trialingSub, samplePlans, afterExpiry)).toBe('free')
+    expect(getTrialDaysRemaining(trialingSub, afterExpiry)).toBe(0)
+  })
+
+  it('aplica corretamente limites numéricos de Free, Creator e Creator Pro', () => {
+    const freeLimits = getLimitsForSlug('free', samplePlans)
+    const creatorLimits = getLimitsForSlug('creator', samplePlans)
+    const proLimits = getLimitsForSlug('creator_pro', samplePlans)
+
+    // Free: 2 marcas e 3 campanhas ativas
+    expect(checkNumericLimit('free', freeLimits, 'brands', 1).allowed).toBe(true)
+    expect(checkNumericLimit('free', freeLimits, 'brands', 2).allowed).toBe(false)
+    expect(checkNumericLimit('free', freeLimits, 'active_campaigns', 3).allowed).toBe(false)
+
+    // Creator: marcas ilimitadas, até 15 campanhas ativas
+    expect(checkNumericLimit('creator', creatorLimits, 'brands', 50).allowed).toBe(true)
+    expect(checkNumericLimit('creator', creatorLimits, 'active_campaigns', 14).nearLimit).toBe(true)
+    expect(checkNumericLimit('creator', creatorLimits, 'active_campaigns', 15).allowed).toBe(false)
+    expect(checkNumericLimit('creator', creatorLimits, 'active_campaigns', 15).suggestedPlan).toBe(
+      'creator_pro'
+    )
+
+    // Creator Pro: tudo ilimitado
+    expect(checkNumericLimit('creator_pro', proLimits, 'active_campaigns', 200).allowed).toBe(true)
+    expect(
+      checkNumericLimit('creator_pro', proLimits, 'deliverables_per_campaign', 200).allowed
+    ).toBe(true)
+  })
+
+  it('distingue recursos exclusivos por plano e interpreta erros dos triggers do PostgreSQL', () => {
+    const freeLimits = getLimitsForSlug('free', samplePlans)
+    const creatorLimits = getLimitsForSlug('creator', samplePlans)
+    const proLimits = getLimitsForSlug('creator_pro', samplePlans)
+
+    expect(hasPlanFeature(freeLimits, 'products')).toBe(false)
+    expect(hasPlanFeature(creatorLimits, 'products')).toBe(true)
+    expect(hasPlanFeature(creatorLimits, 'contracts')).toBe(false)
+    expect(hasPlanFeature(creatorLimits, 'kanban')).toBe(false)
+    expect(hasPlanFeature(proLimits, 'contracts')).toBe(true)
+    expect(hasPlanFeature(proLimits, 'export_reports')).toBe(true)
+
+    const limitErr = parsePlanBackendError(
+      'CREORA_PLAN_LIMIT:campaigns:15:Seu plano atual permite no máximo 15 campanhas ativas.'
+    )
+    expect(limitErr).toMatchObject({
+      kind: 'limit',
+      code: 'campaigns',
+      limit: 15,
+      requiredPlan: 'creator_pro',
+    })
+
+    const featureErr = parsePlanBackendError(
+      'CREORA_PLAN_FEATURE:contracts:creator_pro:Gestão de contratos é exclusiva do plano Creator Pro.'
+    )
+    expect(featureErr).toMatchObject({
+      kind: 'feature',
+      code: 'contracts',
+      requiredPlan: 'creator_pro',
+    })
   })
 })

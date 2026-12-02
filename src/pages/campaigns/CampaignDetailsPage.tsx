@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Sparkles,
   Trash2,
   Video,
   Wallet,
@@ -21,12 +22,14 @@ import { CampaignFormModal } from '@/components/campaigns/CampaignFormModal'
 import { DeliverableFormModal } from '@/components/campaigns/DeliverableFormModal'
 import { KanbanBoard } from '@/components/campaigns/KanbanBoard'
 import { PartialPaymentModal } from '@/components/finance/PartialPaymentModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { diffDaysFromToday, formatCurrency, formatDate, getInitials } from '@/lib/formatters'
 import { cn, toSafeExternalUrl } from '@/lib/utils'
 import {
@@ -73,6 +76,14 @@ export function CampaignDetailsPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
+  const {
+    canUse,
+    checkLimit,
+    effectivePlanName,
+    effectiveSlug,
+    openUpgradeModal,
+    refreshSubscription,
+  } = useSubscription()
 
   const [campaign, setCampaign] = React.useState<Campaign | null>(null)
   const [deliverables, setDeliverables] = React.useState<Deliverable[]>([])
@@ -162,6 +173,7 @@ export function CampaignDetailsPage() {
     setIsDeletingCampaign(true)
     try {
       await deleteCampaign(user.id, campaign.id)
+      void refreshSubscription()
       toast.success(`Campanha "${campaign.name}" excluída.`)
       navigate('/campanhas', { replace: true })
     } catch (err) {
@@ -518,25 +530,58 @@ export function CampaignDetailsPage() {
               {([
                 ['list', LayoutList, 'Lista'],
                 ['kanban', Columns3, 'Kanban'],
-              ] as const).map(([mode, Icon, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setView(mode)}
-                  aria-pressed={view === mode}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                    view === mode ? 'bg-creora-purple text-white' : 'text-creora-muted hover:text-creora-text'
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
-                </button>
-              ))}
+              ] as const).map(([mode, Icon, label]) => {
+                const kanbanLocked = mode === 'kanban' && !canUse('kanban')
+                const currentView = view === 'kanban' && !canUse('kanban') ? 'list' : view
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      if (kanbanLocked) {
+                        openUpgradeModal({
+                          title: 'Kanban completo é exclusivo do Creator Pro',
+                          description:
+                            'Organize entregáveis em colunas visuais por status no plano Creator Pro.',
+                          recommendedSlug: 'creator_pro',
+                        })
+                        return
+                      }
+                      setView(mode)
+                    }}
+                    aria-pressed={currentView === mode}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                      currentView === mode ? 'bg-creora-purple text-white' : 'text-creora-muted hover:text-creora-text'
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                    {kanbanLocked && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-creora-lilac-light px-1.5 py-0.5 text-[10px] font-semibold text-creora-purple">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Pro
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
             <Button
               size="sm"
               onClick={() => {
+                const deliverableLimit = checkLimit(
+                  'deliverables_per_campaign',
+                  deliverables.length
+                )
+                if (!deliverableLimit.allowed) {
+                  openUpgradeModal({
+                    title: `Limite de ${deliverableLimit.limit} entregáveis por campanha`,
+                    description: `O plano ${effectivePlanName} permite até ${deliverableLimit.limit} entregáveis nesta campanha. Faça upgrade para ampliar ou liberar entregáveis ilimitados no Creator Pro.`,
+                    recommendedSlug: effectiveSlug === 'free' ? 'creator' : 'creator_pro',
+                  })
+                  return
+                }
                 setEditingDeliverable(null)
                 setDeliverableFormOpen(true)
               }}
@@ -547,6 +592,26 @@ export function CampaignDetailsPage() {
           </div>
         </CardHeader>
         <CardContent>
+          {(() => {
+            const dl = checkLimit('deliverables_per_campaign', deliverables.length)
+            if (dl.limit === null || (!dl.nearLimit && dl.allowed)) return null
+            return (
+              <div className="mb-4">
+                <PlanNoticeBanner
+                  tone={!dl.allowed ? 'warning' : 'info'}
+                  badge={effectivePlanName}
+                  title={
+                    !dl.allowed
+                      ? `Esta campanha atingiu o limite de ${dl.limit} entregáveis`
+                      : `Você usou ${dl.current} de ${dl.limit} entregáveis nesta campanha`
+                  }
+                  description="Todos os entregáveis já criados seguem disponíveis. Faça upgrade para adicionar mais entregáveis."
+                  actionLabel="Ver planos"
+                  actionTo={`/meu-plano?upgrade=${effectiveSlug === 'free' ? 'creator' : 'creator_pro'}`}
+                />
+              </div>
+            )
+          })()}
           {deliverables.length === 0 ? (
             <EmptyState
               compact
@@ -566,7 +631,7 @@ export function CampaignDetailsPage() {
                 </Button>
               }
             />
-          ) : view === 'kanban' ? (
+          ) : view === 'kanban' && canUse('kanban') ? (
             <KanbanBoard
               columns={DELIVERABLE_COLUMNS}
               items={deliverables}

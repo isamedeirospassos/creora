@@ -16,12 +16,14 @@ import * as React from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { BrandFormModal } from '@/components/brands/BrandFormModal'
+import { PlanNoticeBanner } from '@/components/subscription/PlanNoticeBanner'
 import { Button } from '@/components/ui/Button'
 import { Badge, Card, CardContent } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { ConfirmDialog } from '@/components/ui/Modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/contexts/SubscriptionContext'
 import { formatDate, getInitials } from '@/lib/formatters'
 import { deleteBrand, listBrands } from '@/services/brandService'
 import {
@@ -42,6 +44,12 @@ const FILTER_TABS: Array<{ value: BrandStatus | 'all'; label: string }> = [
 
 export function BrandsListPage() {
   const { user } = useAuth()
+  const {
+    checkLimit,
+    effectivePlanName,
+    openUpgradeModal,
+    refreshSubscription,
+  } = useSubscription()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [allBrands, setAllBrands] = React.useState<Brand[]>([])
@@ -77,13 +85,22 @@ export function BrandsListPage() {
 
   // Suporta abertura direta pelo link ?nova=1 do Onboarding ou Dashboard
   React.useEffect(() => {
-    if (searchParams.get('nova') === '1') {
-      setEditingBrand(null)
-      setFormOpen(true)
+    if (!isLoading && searchParams.get('nova') === '1') {
+      const currentLimit = checkLimit('brands', allBrands.length)
+      if (!currentLimit.allowed) {
+        openUpgradeModal({
+          title: `Limite de ${currentLimit.limit} marcas atingido`,
+          description: `O plano ${effectivePlanName} permite cadastrar até ${currentLimit.limit} marcas. Seus dados existentes continuam salvos — faça upgrade para Creator para cadastrar marcas ilimitadas.`,
+          recommendedSlug: 'creator',
+        })
+      } else {
+        setEditingBrand(null)
+        setFormOpen(true)
+      }
       searchParams.delete('nova')
       setSearchParams(searchParams, { replace: true })
     }
-  }, [searchParams, setSearchParams])
+  }, [isLoading, allBrands.length, checkLimit, effectivePlanName, openUpgradeModal, searchParams, setSearchParams])
 
   const filteredBrands = React.useMemo(() => {
     return allBrands.filter((brand) => {
@@ -115,12 +132,28 @@ export function BrandsListPage() {
     return counts
   }, [allBrands])
 
+  const brandLimit = checkLimit('brands', allBrands.length)
+
+  const handleOpenNewBrand = () => {
+    if (!brandLimit.allowed) {
+      openUpgradeModal({
+        title: `Limite de ${brandLimit.limit} marcas atingido`,
+        description: `O plano ${effectivePlanName} permite cadastrar até ${brandLimit.limit} marcas. Seus dados existentes continuam salvos — faça upgrade para Creator para cadastrar marcas ilimitadas.`,
+        recommendedSlug: 'creator',
+      })
+      return
+    }
+    setEditingBrand(null)
+    setFormOpen(true)
+  }
+
   const handleConfirmDelete = async () => {
     if (!user || !deletingBrand) return
     setIsDeleting(true)
     try {
       await deleteBrand(user.id, deletingBrand.id)
       setAllBrands((prev) => prev.filter((b) => b.id !== deletingBrand.id))
+      void refreshSubscription()
       toast.success(`A marca "${deletingBrand.name}" foi excluída.`)
       setDeletingBrand(null)
     } catch (err) {
@@ -143,16 +176,26 @@ export function BrandsListPage() {
           </p>
         </div>
 
-        <Button
-          onClick={() => {
-            setEditingBrand(null)
-            setFormOpen(true)
-          }}
-        >
+        <Button onClick={handleOpenNewBrand}>
           <Plus className="h-4 w-4" />
           Nova marca
         </Button>
       </div>
+
+      {!isLoading && brandLimit.limit !== null && (brandLimit.nearLimit || !brandLimit.allowed) && (
+        <PlanNoticeBanner
+          tone={!brandLimit.allowed ? 'warning' : 'info'}
+          badge={effectivePlanName}
+          title={
+            !brandLimit.allowed
+              ? `Você atingiu o limite de ${brandLimit.limit} marcas do plano ${effectivePlanName}`
+              : `Você já usou ${brandLimit.current} de ${brandLimit.limit} marcas disponíveis`
+          }
+          description="Suas marcas atuais continuam acessíveis. Para cadastrar marcas ilimitadas, faça upgrade para o plano Creator."
+          actionLabel="Ver planos"
+          actionTo="/meu-plano?upgrade=creator"
+        />
+      )}
 
       {/* Barra de Pesquisa + Filtros de Status */}
       <Card>

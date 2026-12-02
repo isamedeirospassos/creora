@@ -1,0 +1,296 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+
+type PaidPlanSlug = 'creator' | 'creator_pro'
+type BillingCycle = 'monthly' | 'annual'
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  })
+}
+
+function getStripePriceId(planSlug: PaidPlanSlug, billingCycle: BillingCycle): string | undefined {
+  const key = `STRIPE_PRICE_${planSlug.toUpperCase()}_${billingCycle.toUpperCase()}`
+  return Deno.env.get(key)
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders })
+  }
+
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Método não permitido.' }, 405)
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return jsonResponse({
+        configured: false,
+        message: 'Variáveis internas do Supabase indisponíveis nesta Edge Function.',
+      })
+    }
+
+    const authHeader = req.headers.get('Authorization')
+    if (!authHeader) {
+      return jsonResponse({ error: 'Autenticação obrigatória.' }, 401)
+    }
+
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    })
+
+    const {
+      data: { user },
+      error: authError,
+    } = await userClient.auth.getUser()
+
+    if (authError || !user) {
+      return jsonResponse({ error: 'Sessão inválida ou expirada.' }, 401)
+    }
+
+    const body = (await req.json().catch(() => ({}))) as {
+      planSlug?: string
+      billingCycle?: string
+      successUrl?: string
+      cancelUrl?: string
+    }
+
+    const planSlug = body.planSlug as PaidPlanSlug | undefined
+    const billingCycle = (body.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle
+
+    if (planSlug !== 'creator' && planSlug !== 'creator_pro') {
+      return jsonResponse({ error: 'Plano selecionado inválido.' }, 400)
+    }
+
+    const admin = createClient(supabaseUrl, supabaseServiceKey)
+
+    const { data: plan, error: planErr } = await admin
+      .from('subscription_plans')
+      .select('id, name, slug, monthly_price, annual_price')
+      .eq('slug', planSlug)
+      .eq('is_active', true)
+      .single()
+
+    if (planErr || !plan) {
+      return jsonResponse({ error: 'Plano não encontrado ou inativo.' }, 404)
+    }
+
+    const provider = (Deno.env.get('PAYMENT_PROVIDER') ?? 'stripe').toLowerCase()
+
+    // ------------------------------------------------------------------
+    // 1) STRIPE CHECKOUT (Cartão de crédito recorrente + métodos locais)
+    // ------------------------------------------------------------------
+    if (provider === 'stripe') {
+      const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')
+      const priceId = getStripePriceId(planSlug, billingCycle)
+
+      if (!stripeSecretKey || !priceId) {
+        return jsonResponse({
+          configured: false,
+          message:
+            'Credenciais privadas do Stripe (STRIPE_SECRET_KEY e STRIPE_PRICE_*) ainda não estão configuradas no Supabase.',
+        })
+      }
+
+      const origin = req.headers.get('origin') || 'http://localhost:5173'
+      const successUrl =
+        typeof body.successUrl === 'string' && body.successUrl.startsWith('http')
+          ? body.successUrl
+          : `${origin}/meu-plano?checkout=sucesso`
+      const cancelUrl =
+        typeof body.cancelUrl === 'string' && body.cancelUrl.startsWith('http')
+          ? body.cancelUrl
+          : `${origin}/meu-plano?checkout=cancelado`
+
+      const form = new URLSearchParams()
+      form.set('mode', 'subscription')
+      form.set('success_url', successUrl)
+      form.set('cancel_url', cancelUrl)
+      form.set('line_items[0][price]', priceId)
+      form.set('line_items[0][quantity]', '1')
+      form.set('client_reference_id', user.id)
+      if (user.email) {
+        form.set('customer_email', user.email)
+      }
+      form.set('metadata[user_id]', user.id)
+      form.set('metadata[plan_slug]', planSlug)
+      form.set('metadata[billing_cycle]', billingCycle)
+      form.set('subscription_data[metadata][user_id]', user.id)
+      form.set('subscription_data[metadata][plan_slug]', planSlug)
+      form.set('subscription_data[metadata][billing_cycle]', billingCycle)
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      })
+
+      const stripeData = await stripeRes.json()
+      if (!stripeRes.ok || !stripeData?.url) {
+        return jsonResponse(
+          {
+            error:
+              stripeData?.error?.message ||
+              'Erro ao criar sessão de checkout no Stripe.',
+          },
+          502
+        )
+      }
+
+      return jsonResponse({
+        configured: true,
+        provider: 'stripe',
+        checkoutUrl: stripeData.url,
+      })
+    }
+
+    // ------------------------------------------------------------------
+    // 2) ASAAS (Cartão de crédito e Pix recorrente no Brasil)
+    // ------------------------------------------------------------------
+    if (provider === 'asaas') {
+      const asaasApiKey = Deno.env.get('ASAAS_API_KEY')
+      const asaasBaseUrl =
+        Deno.env.get('ASAAS_BASE_URL') || 'https://api.asaas.com/v3'
+
+      if (!asaasApiKey) {
+        return jsonResponse({
+          configured: false,
+          message:
+            'Credencial privada do Asaas (ASAAS_API_KEY) ainda não está configurada no Supabase.',
+        })
+      }
+
+      if (!user.email) {
+        return jsonResponse(
+          { error: 'E-mail da conta é necessário para gerar cobrança no Asaas.' },
+          400
+        )
+      }
+
+      // 1. Buscar ou criar cliente no Asaas (sem armazenar dados de cartão na CREORA)
+      const searchRes = await fetch(
+        `${asaasBaseUrl}/customers?email=${encodeURIComponent(user.email)}`,
+        { headers: { access_token: asaasApiKey } }
+      )
+      const searchJson = await searchRes.json()
+      let customerId: string | undefined = searchJson?.data?.[0]?.id
+
+      if (!customerId) {
+        const { data: profile } = await admin
+          .from('profiles')
+          .select('full_name')
+          .eq('id', user.id)
+          .maybeSingle()
+
+        const createCustRes = await fetch(`${asaasBaseUrl}/customers`, {
+          method: 'POST',
+          headers: {
+            access_token: asaasApiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            name: profile?.full_name || user.email.split('@')[0],
+            email: user.email,
+            externalReference: user.id,
+          }),
+        })
+        const custJson = await createCustRes.json()
+        customerId = custJson?.id
+      }
+
+      if (!customerId) {
+        return jsonResponse(
+          { error: 'Não foi possível identificar cliente no Asaas.' },
+          502
+        )
+      }
+
+      const amount =
+        billingCycle === 'annual' && plan.annual_price
+          ? Number(plan.annual_price)
+          : Number(plan.monthly_price)
+
+      const nextDueDate = new Date().toISOString().slice(0, 10)
+      const externalRef = JSON.stringify({
+        user_id: user.id,
+        plan_slug: planSlug,
+        billing_cycle: billingCycle,
+      })
+
+      const subRes = await fetch(`${asaasBaseUrl}/subscriptions`, {
+        method: 'POST',
+        headers: {
+          access_token: asaasApiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          customer: customerId,
+          billingType: 'UNDEFINED', // Permite Cartão ou Pix no checkout hospedado Asaas
+          value: amount,
+          nextDueDate,
+          cycle: billingCycle === 'annual' ? 'YEARLY' : 'MONTHLY',
+          description: `Assinatura CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`,
+          externalReference: externalRef,
+        }),
+      })
+
+      const subJson = await subRes.json()
+      if (!subRes.ok || !subJson?.id) {
+        return jsonResponse(
+          {
+            error:
+              subJson?.errors?.[0]?.description ||
+              'Erro ao criar assinatura no Asaas.',
+          },
+          502
+        )
+      }
+
+      // Obter a primeira cobrança gerada para redirecionar ao invoiceUrl seguro do Asaas
+      const payListRes = await fetch(
+        `${asaasBaseUrl}/subscriptions/${subJson.id}/payments`,
+        { headers: { access_token: asaasApiKey } }
+      )
+      const payListJson = await payListRes.json()
+      const invoiceUrl: string | undefined = payListJson?.data?.[0]?.invoiceUrl
+
+      if (!invoiceUrl) {
+        return jsonResponse(
+          { error: 'Assinatura criada, mas URL da fatura Asaas indisponível.' },
+          502
+        )
+      }
+
+      return jsonResponse({
+        configured: true,
+        provider: 'asaas',
+        checkoutUrl: invoiceUrl,
+      })
+    }
+
+    return jsonResponse({
+      configured: false,
+      message: `Provedor "${provider}" não suportado. Configure PAYMENT_PROVIDER como "stripe" ou "asaas".`,
+    })
+  } catch (err) {
+    return jsonResponse(
+      { error: err instanceof Error ? err.message : 'Erro interno no checkout.' },
+      500
+    )
+  }
+})

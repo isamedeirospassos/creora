@@ -155,6 +155,15 @@ export function RegisterPage() {
               Entrar agora
             </Link>
           </p>
+          <p className="text-center text-xs text-creora-muted">
+            7 dias grátis no Creator Pro ao criar sua conta.{' '}
+            <Link
+              to="/planos"
+              className="font-medium text-creora-purple hover:underline"
+            >
+              Comparar planos
+            </Link>
+          </p>
         </form>
       </div>
     </AuthSplitLayout>

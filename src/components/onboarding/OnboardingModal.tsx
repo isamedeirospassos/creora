@@ -38,6 +38,13 @@ export function OnboardingModal() {
       maxWidthClassName="max-w-lg"
     >
       <div className="space-y-5">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-creora-lilac/50 bg-creora-lilac-light/40 px-3.5 py-2.5 text-xs text-creora-purple">
+          <span className="font-semibold">7 dias grátis de Creator Pro liberados</span>
+          <span className="text-[11px] text-creora-text-secondary">
+            Explore tudo sem compromisso
+          </span>
+        </div>
+
         <div className="grid gap-3">
           {[
             {
