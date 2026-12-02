@@ -89,6 +89,7 @@ function parseExternalReference(raw?: string | null): {
   user_id?: string
   plan_slug?: string
   billing_cycle?: string
+  mode?: string
 } {
   if (!raw) return {}
   try {
@@ -619,13 +620,20 @@ Deno.serve(async (req) => {
               ? 'failed'
               : 'pending'
 
+      const payMethod =
+        payData.payment_method_id === 'pix'
+          ? 'pix'
+          : payData.payment_method_id?.includes('bol')
+            ? 'boleto'
+            : 'card'
+
       await admin.from('subscription_payments').upsert(
         {
           user_id: subRow.user_id,
           subscription_id: subRow.id,
           amount: Number(payData.transaction_amount ?? 0),
           status: mappedStatus,
-          payment_method: payData.payment_method_id === 'pix' ? 'pix' : 'card',
+          payment_method: payMethod,
           payment_provider: 'mercadopago',
           provider_payment_id: paymentProviderId,
           paid_at:
@@ -638,16 +646,36 @@ Deno.serve(async (req) => {
 
       if (mappedStatus === 'paid') {
         const now = new Date()
+        const effectiveCycle =
+          ref.billing_cycle === 'annual' || subRow.billing_cycle === 'annual'
+            ? 'annual'
+            : 'monthly'
         const periodEnd = new Date(now)
-        if (subRow.billing_cycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
+        if (effectiveCycle === 'annual') periodEnd.setFullYear(periodEnd.getFullYear() + 1)
         else periodEnd.setMonth(periodEnd.getMonth() + 1)
+
+        let paidPlanId: string | undefined
+        if (ref.plan_slug) {
+          const { data: planRow } = await admin
+            .from('subscription_plans')
+            .select('id')
+            .eq('slug', ref.plan_slug)
+            .maybeSingle()
+          paidPlanId = planRow?.id
+        }
 
         await admin
           .from('user_subscriptions')
           .update({
+            ...(paidPlanId ? { plan_id: paidPlanId } : {}),
             status: 'active',
+            billing_cycle: effectiveCycle,
             current_period_start: now.toISOString(),
             current_period_end: periodEnd.toISOString(),
+            canceled_at: null,
+            cancel_at_period_end: ref.mode === 'pix',
+            scheduled_plan_id: null,
+            payment_provider: 'mercadopago',
           })
           .eq('id', subRow.id)
       } else if (mappedStatus === 'failed') {

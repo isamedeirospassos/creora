@@ -8,6 +8,7 @@ import {
   Crown,
   Download,
   ExternalLink,
+  QrCode,
   Receipt,
   ShieldCheck,
   Sparkles,
@@ -33,6 +34,7 @@ import { formatCurrency, formatDate } from '@/lib/formatters'
 import { PLAN_CATALOG_DEFAULT, PLAN_NAME_BY_SLUG } from '@/lib/planRules'
 import { cn } from '@/lib/utils'
 import {
+  type CheckoutMode,
   cancelMySubscription,
   exportFullUserDataBackup,
   listMySubscriptionPayments,
@@ -117,8 +119,8 @@ export function MyPlanPage() {
   const [isExportingBackup, setIsExportingBackup] = React.useState(false)
 
   // Ações de Upgrade / Downgrade / Cancelamento
-  const [checkoutLoadingSlug, setCheckoutLoadingSlug] =
-    React.useState<PlanSlug | null>(null)
+  const [checkoutLoadingKey, setCheckoutLoadingKey] =
+    React.useState<string | null>(null)
   const [gatewayNotice, setGatewayNotice] = React.useState<string | null>(null)
   const [downgradeTarget, setDowngradeTarget] = React.useState<PlanSlug | null>(
     null
@@ -145,13 +147,16 @@ export function MyPlanPage() {
   const handleUpgrade = React.useCallback(
     async (
       targetSlug: Exclude<PlanSlug, 'free'>,
-      cycle: BillingCycle = 'monthly'
+      cycle: BillingCycle = 'monthly',
+      checkoutMode: CheckoutMode = 'subscription'
     ) => {
-      setCheckoutLoadingSlug(targetSlug)
+      const loadingKey = `${targetSlug}:${checkoutMode}`
+      setCheckoutLoadingKey(loadingKey)
       try {
         const res = await startGatewayCheckout({
           planSlug: targetSlug,
           billingCycle: cycle,
+          checkoutMode,
         })
         if (res.requiresGatewaySetup) {
           setGatewayNotice(res.message)
@@ -168,7 +173,7 @@ export function MyPlanPage() {
             : 'Não foi possível iniciar o checkout.'
         )
       } finally {
-        setCheckoutLoadingSlug(null)
+        setCheckoutLoadingKey(null)
       }
     },
     []
@@ -187,17 +192,33 @@ export function MyPlanPage() {
       void loadPayments()
       searchParams.delete('checkout')
       setSearchParams(searchParams, { replace: true })
+    } else if (checkoutState === 'pendente') {
+      toast.info(
+        'Pagamento pendente de confirmação (Pix ou boleto). Seu plano será liberado automaticamente assim que o Mercado Pago confirmar.'
+      )
+      void refreshSubscription()
+      void loadPayments()
+      searchParams.delete('checkout')
+      setSearchParams(searchParams, { replace: true })
     } else if (checkoutState === 'cancelado') {
       toast.info('Checkout cancelado. Nenhuma cobrança foi realizada.')
       searchParams.delete('checkout')
       setSearchParams(searchParams, { replace: true })
     } else if (upgradeParam === 'creator' || upgradeParam === 'creator_pro') {
+      const mode = searchParams.get('modo')
       const cycle =
         searchParams.get('ciclo') === 'annual' ? 'annual' : 'monthly'
       searchParams.delete('upgrade')
       searchParams.delete('ciclo')
+      searchParams.delete('modo')
       setSearchParams(searchParams, { replace: true })
-      void handleUpgrade(upgradeParam, cycle)
+      if (mode === 'pix' || mode === 'subscription') {
+        void handleUpgrade(upgradeParam, cycle, mode)
+      } else {
+        toast.info(
+          `Escolha abaixo se prefere assinar o plano ${PLAN_NAME_BY_SLUG[upgradeParam]} no Cartão ou pagar 1 mês com Pix.`
+        )
+      }
     }
   }, [
     searchParams,
@@ -456,20 +477,30 @@ export function MyPlanPage() {
           </div>
 
           {/* Ações de Upgrade / Downgrade / Cancelamento */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-creora-border pt-5">
+          <div className="flex flex-col gap-3 border-t border-creora-border pt-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               {availableUpgrades.map((up) => (
-                <Button
-                  key={up.slug}
-                  size="sm"
-                  variant={up.slug === 'creator_pro' ? 'primary' : 'secondary'}
-                  isLoading={checkoutLoadingSlug === up.slug}
-                  onClick={() => void handleUpgrade(up.slug, 'monthly')}
-                >
-                  <Crown className="h-3.5 w-3.5" />
-                  {isTrialing ? `Assinar ${up.name}` : `Upgrade para ${up.name}`} (
-                  {formatCurrency(up.price)}/mês)
-                </Button>
+                <React.Fragment key={up.slug}>
+                  <Button
+                    size="sm"
+                    variant={up.slug === 'creator_pro' ? 'primary' : 'secondary'}
+                    isLoading={checkoutLoadingKey === `${up.slug}:subscription`}
+                    onClick={() => void handleUpgrade(up.slug, 'monthly', 'subscription')}
+                  >
+                    <Crown className="h-3.5 w-3.5" />
+                    {isTrialing ? `Assinar ${up.name} (Cartão)` : `Upgrade ${up.name} (Cartão)`} ·{' '}
+                    {formatCurrency(up.price)}/mês
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    isLoading={checkoutLoadingKey === `${up.slug}:pix`}
+                    onClick={() => void handleUpgrade(up.slug, 'monthly', 'pix')}
+                  >
+                    <QrCode className="h-3.5 w-3.5 text-creora-purple" />
+                    Pagar {up.name} com Pix (1 mês)
+                  </Button>
+                </React.Fragment>
               ))}
             </div>
 
@@ -539,7 +570,7 @@ export function MyPlanPage() {
             <CardTitle>Histórico de pagamentos</CardTitle>
           </div>
           <CardDescription>
-            Cobranças confirmadas pelo gateway de pagamento (Stripe ou Asaas)
+            Cobranças confirmadas pelo gateway de pagamento (Mercado Pago, Asaas ou Stripe)
           </CardDescription>
         </CardHeader>
         <CardContent>

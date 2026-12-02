@@ -63,12 +63,15 @@ Deno.serve(async (req) => {
     const body = (await req.json().catch(() => ({}))) as {
       planSlug?: string
       billingCycle?: string
+      checkoutMode?: string
       successUrl?: string
       cancelUrl?: string
+      pendingUrl?: string
     }
 
     const planSlug = body.planSlug as PaidPlanSlug | undefined
     const billingCycle = (body.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle
+    const checkoutMode = body.checkoutMode === 'pix' ? 'pix' : 'subscription'
 
     if (planSlug !== 'creator' && planSlug !== 'creator_pro') {
       return jsonResponse({ error: 'Plano selecionado inválido.' }, 400)
@@ -97,9 +100,13 @@ Deno.serve(async (req) => {
       typeof body.cancelUrl === 'string' && body.cancelUrl.startsWith('http')
         ? body.cancelUrl
         : `${origin}/meu-plano?checkout=cancelado`
+    const pendingUrl =
+      typeof body.pendingUrl === 'string' && body.pendingUrl.startsWith('http')
+        ? body.pendingUrl
+        : `${origin}/meu-plano?checkout=pendente`
 
     // ------------------------------------------------------------------
-    // 1) MERCADO PAGO (Assinatura recorrente sem mensalidade fixa)
+    // 1) MERCADO PAGO (Assinatura recorrente OU Checkout Pro com Pix/Boleto)
     // ------------------------------------------------------------------
     if (provider === 'mercadopago') {
       const mpAccessToken =
@@ -113,6 +120,72 @@ Deno.serve(async (req) => {
         })
       }
 
+      const amount =
+        billingCycle === 'annual' && plan.annual_price
+          ? Number(plan.annual_price)
+          : Number(plan.monthly_price)
+
+      const reason = `CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`
+
+      // 1A) Checkout Pro para pagamento avulso por período (Pix, Boleto e Cartão à vista)
+      if (checkoutMode === 'pix') {
+        const pixExternalReference = JSON.stringify({
+          user_id: user.id,
+          plan_slug: planSlug,
+          billing_cycle: billingCycle,
+          mode: 'pix',
+        })
+
+        const prefRes = await fetch('https://api.mercadopago.com/checkout/preferences', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${mpAccessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            items: [
+              {
+                id: planSlug,
+                title: reason,
+                quantity: 1,
+                currency_id: 'BRL',
+                unit_price: amount,
+              },
+            ],
+            external_reference: pixExternalReference,
+            back_urls: {
+              success: successUrl,
+              failure: cancelUrl,
+              pending: pendingUrl,
+            },
+            ...(successUrl.startsWith('https://') ? { auto_return: 'approved' } : {}),
+            notification_url: `${supabaseUrl}/functions/v1/payment-webhook?provider=mercadopago`,
+            statement_descriptor: 'CREORA',
+          }),
+        })
+
+        const prefData = await prefRes.json()
+        const prefCheckoutUrl: string | undefined =
+          prefData?.init_point || prefData?.sandbox_init_point
+
+        if (!prefRes.ok || !prefCheckoutUrl) {
+          return jsonResponse(
+            {
+              error:
+                prefData?.message ||
+                'Erro ao gerar checkout com Pix no Mercado Pago.',
+            },
+            502
+          )
+        }
+
+        return jsonResponse({
+          configured: true,
+          provider: 'mercadopago',
+          checkoutUrl: prefCheckoutUrl,
+        })
+      }
+
       if (!user.email) {
         return jsonResponse(
           { error: 'E-mail da conta é necessário para iniciar assinatura no Mercado Pago.' },
@@ -120,18 +193,12 @@ Deno.serve(async (req) => {
         )
       }
 
-      const amount =
-        billingCycle === 'annual' && plan.annual_price
-          ? Number(plan.annual_price)
-          : Number(plan.monthly_price)
-
       const externalReference = JSON.stringify({
         user_id: user.id,
         plan_slug: planSlug,
         billing_cycle: billingCycle,
       })
 
-      const reason = `CREORA — Plano ${plan.name} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'})`
       const autoRecurring = {
         frequency: billingCycle === 'annual' ? 12 : 1,
         frequency_type: 'months',

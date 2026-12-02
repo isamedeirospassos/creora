@@ -163,13 +163,16 @@ export interface CheckoutSessionResult {
   message: string
 }
 
+export type CheckoutMode = 'subscription' | 'pix'
+
 /**
- * Chama a Edge Function segura de criação de checkout (Stripe ou Asaas).
+ * Chama a Edge Function segura de criação de checkout (Mercado Pago, Asaas ou Stripe).
  * Jamais libera plano pago apenas pelo clique no frontend.
  */
 export async function startGatewayCheckout(params: {
   planSlug: Exclude<PlanSlug, 'free'>
   billingCycle: BillingCycle
+  checkoutMode?: CheckoutMode
 }): Promise<CheckoutSessionResult> {
   const supabase = getSupabase()
   const baseAppUrl = `${window.location.origin}${import.meta.env.BASE_URL}`
@@ -180,8 +183,10 @@ export async function startGatewayCheckout(params: {
       body: {
         planSlug: params.planSlug,
         billingCycle: params.billingCycle,
+        checkoutMode: params.checkoutMode ?? 'subscription',
         successUrl: `${baseAppUrl}meu-plano?checkout=sucesso`,
         cancelUrl: `${baseAppUrl}meu-plano?checkout=cancelado`,
+        pendingUrl: `${baseAppUrl}meu-plano?checkout=pendente`,
       },
     }
   )
